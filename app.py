@@ -1,4 +1,4 @@
-"""Real-Time Market Chaos & Phase-Space Dashboard.
+"""Market Chaos & Phase-Space Dashboard.
 
 Run with:
     streamlit run app.py
@@ -50,6 +50,8 @@ st.caption(
     "No live market data or API keys."
 )
 
+defaults = FeedConfig()
+
 with st.sidebar:
     st.header("Controls")
     symbol = st.text_input("Symbol label", value=DEFAULT_SYMBOL, key="symbol")
@@ -62,17 +64,19 @@ with st.sidebar:
     st.subheader("Market simulation")
     drift = st.number_input(
         "Drift (per tick)", min_value=-0.01, max_value=0.01,
-        value=0.0002, step=0.0001, format="%.4f", key="drift",
+        value=defaults.drift, step=0.0001, format="%.4f", key="drift",
     )
     vol_regime = st.selectbox(
         "Volatility setting", options=["low", "medium", "high"], index=1, key="volatility",
     )
     noise = st.slider(
-        "Noise level", min_value=0.0, max_value=0.1, value=0.02, step=0.005, key="noise",
+        "Observation noise", min_value=0.0, max_value=0.01, value=defaults.noise_level,
+        step=0.001, format="%.3f", key="noise",
+        help="Random error added to the reported price. It does not move the price itself.",
     )
     restart = st.button("Restart replay", width="stretch", type="primary", key="restart")
 
-config = FeedConfig(symbol=symbol, drift=drift, vol_regime=vol_regime, noise_level=noise, seed=42)
+config = FeedConfig(drift=drift, vol_regime=vol_regime, noise_level=noise, seed=42)
 if restart or "feed" not in st.session_state:
     feed = MarketFeed(config)
     buffer = MarketBuffer(window=int(window))
@@ -144,7 +148,7 @@ def _live():
     rv_fig = go.Figure()
     rv_fig.add_trace(go.Scatter(x=vols, y=returns, mode="markers", marker=dict(size=5, color=returns, colorscale="RdBu", cmin=-float(np.abs(returns).max()) if len(returns) else -1, cmax=float(np.abs(returns).max()) if len(returns) else 1, showscale=True, colorbar=dict(title="Return"), line=dict(width=0.3, color="#475569")), name="Returns vs. vol"))
     rv_fig.add_hline(y=0, line_dash="dot", line_color="#64748b", line_width=1)
-    rv_fig.update_layout(title="Returns vs. simulated volatility", xaxis_title="Volatility (cluster \u03c3)", yaxis_title="Log return", height=260, margin=dict(l=40, r=20, t=40, b=30))
+    rv_fig.update_layout(title="Returns vs. simulated volatility", xaxis_title="Volatility (\u03c3 of the tick)", yaxis_title="Log return", height=260, margin=dict(l=40, r=20, t=40, b=30))
     st.plotly_chart(rv_fig, width="stretch", key="returns")
     if len(regime_hist) > 1:
         hist_df = pd.DataFrame(regime_hist, columns=["timestamp", "regime"])

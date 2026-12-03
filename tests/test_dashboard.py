@@ -11,6 +11,16 @@ from utils import INITIAL_SAMPLE_TICKS, MarketBuffer
 
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
+TIME = pd.Timestamp("2026-01-01")
+
+
+def simulate(count, **config):
+    feed = MarketFeed(FeedConfig(**config))
+    ticks = [feed.next_tick(TIME) for _ in range(count)]
+    return (
+        np.array([tick.return_ for tick in ticks]),
+        np.array([tick.volatility for tick in ticks]),
+    )
 
 
 class SimulationTests(TestCase):
@@ -22,6 +32,30 @@ class SimulationTests(TestCase):
         np.testing.assert_array_equal(noise, other_noise)
         np.testing.assert_allclose(chaotic[1:], 4 * chaotic[:-1] * (1 - chaotic[:-1]))
         self.assertGreater(np.abs(noise[1:] - 4 * noise[:-1] * (1 - noise[:-1])).mean(), 0.2)
+
+    def test_volatility_setting_scales_the_returns(self):
+        low, medium, high = (
+            np.std(simulate(2000, drift=0.0, vol_regime=regime, seed=42)[0])
+            for regime in ("low", "medium", "high")
+        )
+        self.assertAlmostEqual(high / medium, 2, places=9)
+        self.assertAlmostEqual(medium / low, 2, places=9)
+
+    def test_long_run_volatility_matches_the_setting(self):
+        for regime, base in (("low", 0.005), ("medium", 0.01), ("high", 0.02)):
+            stds = [np.std(simulate(2000, vol_regime=regime, seed=seed)[0]) for seed in range(20)]
+            self.assertAlmostEqual(np.mean(stds) / base, 1, delta=0.1)
+
+    def test_volatility_is_the_one_that_generated_the_return(self):
+        returns, volatility = simulate(500, drift=0.0, seed=42)
+        shocks = np.random.default_rng(42).standard_normal(1000)[::2]
+        np.testing.assert_allclose(returns / volatility, shocks, atol=1e-9)
+
+    def test_observation_noise_does_not_feed_the_volatility(self):
+        clean_returns, clean = simulate(500, seed=42)
+        noisy_returns, noisy = simulate(500, seed=42, noise_level=0.005)
+        np.testing.assert_array_equal(clean, noisy)
+        self.assertGreater(np.std(noisy_returns), np.std(clean_returns))
 
     def test_shrinking_buffer_keeps_latest_ticks(self):
         feed = MarketFeed(FeedConfig(seed=42))
