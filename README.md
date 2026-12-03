@@ -8,7 +8,7 @@ independent noise. No account, API key, or market data connection is needed.
 **[Try Chaos vs. Noise in your browser](https://0xmrpinheiro.github.io/market-chaos-phase-space-dashboard/)**
 — the lightweight demo needs no installation. The full Streamlit dashboard runs locally below.
 
-![Streamlit dashboard showing the logistic map's curved phase-space plot next to the scattered plot for independent noise](docs/dashboard.png)
+![Streamlit dashboard showing the logistic map's curved phase-space plot next to the scattered plot for independent noise, each above a table of estimated and expected metrics](docs/dashboard.png)
 
 ## Quick start
 
@@ -58,7 +58,7 @@ need to wait for the price buffer to fill.
 
 | Metric | What it estimates |
 | --- | --- |
-| Lyapunov exponent | How quickly two similar stretches of the series drift apart. A dash means no clear rate was found, which is the normal result for noise. |
+| Lyapunov exponent (per step) | How quickly two similar stretches of the series drift apart. A dash means no clear rate was found, which is the normal result for noise. |
 | Hurst (DFA) | Whether changes tend to continue (above 0.5) or reverse (below 0.5). |
 | Correlation dimension | How many directions the series spreads into when three values in a row make one point. |
 | Sample entropy | How rarely similar patterns stay similar after one more value. |
@@ -79,15 +79,24 @@ The estimators were checked on signals with known answers:
 | Correlation dimension | Logistic map / uniform noise (300) | 1 / just under 3 | 0.95 ± 0.05 / 2.85 ± 0.12 |
 | Sample entropy | Uniform noise (300) | 2.19 | 2.20 ± 0.12 |
 
-Each row covers at least 300 runs; ± is the spread between single windows.
+Each row covers at least 300 runs; ± is the standard deviation between single windows.
 The Lyapunov estimate has limits:
 
-- It suits series that jump from value to value, like the logistic map. Slowly
-  changing series always give a dash.
-- Random swings with a regular rhythm can fool it. For most rhythms tested, it gave
-  a false value in under 4% of 120-point windows and under 1% of 256-point windows.
-- The worst case was a sharp rhythm that repeats every 2.3 points: 13% and 7%.
-- Measurement noise of about 1% lowers it: the logistic map then reads 0.61.
+- It suits series that jump from value to value, like the logistic map at r = 4.
+  Slowly changing series always give a dash.
+- A series that goes up and down at almost every step usually gives a dash too, even
+  when it is chaotic. Examples: the logistic map at r = 3.6 and 3.7, and the tent map
+  with slopes 1.2 and 1.5. At r = 3.75, about two windows in three give a value.
+- Random swings with a regular rhythm can still fool it. Tests used rhythms that repeat
+  every 2 to 10 points. On average, it gave a false value in 0.6% of 120-point windows
+  and 0.1% of 256-point windows.
+- The worst cases were very sharp rhythms. One that repeats every 3.3 points gave a
+  false value in 8% of 120-point windows. One that repeats every 3.46 points did so
+  in 3% of 256-point windows.
+- Measurement noise lowers it. With noise of 1% of the standard deviation, the
+  logistic map reads 0.61 instead of 0.69. With 3% noise, it reads 0.57, and most
+  256-point windows give a dash (88%). Most 120-point windows still give a value (81%).
+- A gap (a missing value) inside the series gives a dash for every metric.
 
 ## Development
 
