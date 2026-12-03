@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { logisticMap, successivePairs, uniformNoise } from '../docs/chaos.js';
 
@@ -9,6 +10,11 @@ test('logistic points are successive values on the update curve', () => {
     assert.ok(x >= 0 && x <= 1);
     assert.equal(y, 4 * x * (1 - x));
   }
+});
+
+test('the first logistic values match the Python reference', () => {
+  const expected = JSON.parse(readFileSync(new URL('fixtures/logistic_r4.json', import.meta.url)));
+  assert.deepEqual(logisticMap(expected.length, 4), expected);
 });
 
 test('the 3.20 preset converges to two alternating values', () => {

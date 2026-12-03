@@ -130,6 +130,23 @@ def _live():
     st.plotly_chart(rv_fig, width="stretch", key="returns")
 
 
+METRIC_LABELS = {
+    "lyapunov": "Lyapunov exponent",
+    "hurst": "Hurst (DFA)",
+    "corr_dim": "Correlation dimension",
+    "sampen": "Sample entropy",
+}
+REFERENCE_EXPECTED = {
+    "logistic_map": ["0.69 (ln 2)", "about 0.5", "about 1", "about 0.64"],
+    "uniform_noise": ["– (no value)", "about 0.5", "just under 3", "about 2.2"],
+}
+
+
+@st.cache_data
+def reference_metrics():
+    return [window_metrics(values) for values in chaos_noise_reference()]
+
+
 market_tab, reference_tab = st.tabs(["Market simulation", "Chaos vs. noise"])
 with market_tab:
     _live()
@@ -152,9 +169,13 @@ with reference_tab:
         "The logistic map follows a curve even though the sequence is chaotic; "
         "independent noise has no such update rule and spreads across the plot."
     )
-    chaotic, noise_reference = chaos_noise_reference()
-    for panel, values, title, color, key in zip(
-        st.columns(2), (chaotic, noise_reference),
+    st.markdown(
+        "The tables compare each estimate with the value to expect. Three metrics tell the two "
+        "signals apart. The Hurst exponent does not: it only sees straight-line links between "
+        "values, and neither signal has any."
+    )
+    for panel, values, metrics, title, color, key in zip(
+        st.columns(2), chaos_noise_reference(), reference_metrics(),
         ("Logistic map (r = 4)", "Independent uniform noise"), ("#2563eb", "#b45309"),
         ("logistic_map", "uniform_noise"),
     ):
@@ -168,3 +189,10 @@ with reference_tab:
         fig.update_xaxes(range=[-0.02, 1.02])
         fig.update_yaxes(range=[-0.02, 1.02])
         panel.plotly_chart(fig, width="stretch", key=key)
+        panel.table(pd.DataFrame(
+            {
+                "Estimate": [format_metric(metrics[name], 2) for name in METRIC_LABELS],
+                "Expected": REFERENCE_EXPECTED[key],
+            },
+            index=pd.Index(METRIC_LABELS.values(), name="Metric"),
+        ))

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from unittest import TestCase
 
@@ -11,6 +12,7 @@ from utils import INITIAL_SAMPLE_TICKS, METRIC_WINDOW, MarketBuffer, format_metr
 
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
+FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "logistic_r4.json"
 TIME = pd.Timestamp("2026-01-01")
 
 
@@ -32,6 +34,10 @@ class SimulationTests(TestCase):
         np.testing.assert_array_equal(noise, other_noise)
         np.testing.assert_allclose(chaotic[1:], 4 * chaotic[:-1] * (1 - chaotic[:-1]))
         self.assertGreater(np.abs(noise[1:] - 4 * noise[:-1] * (1 - noise[:-1])).mean(), 0.2)
+
+    def test_logistic_reference_matches_the_browser_demo(self):
+        expected = json.loads(FIXTURE_PATH.read_text())
+        self.assertEqual(chaos_noise_reference()[0][: len(expected)].tolist(), expected)
 
     def test_volatility_setting_scales_the_returns(self):
         low, medium, high = (
@@ -95,6 +101,24 @@ class DashboardSmokeTests(TestCase):
         # The simulated returns are noise, so there is no exponent to show.
         self.assertIsNone(on_returns["lyapunov"])
         self.assertEqual(tiles["Lyapunov"], "–")
+
+    def test_reference_tables_show_estimates_next_to_expected_values(self):
+        app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+        logistic, noise = (table.value for table in app.table)
+
+        self.assertEqual(list(logistic.columns), ["Estimate", "Expected"])
+        self.assertAlmostEqual(
+            float(logistic.loc["Lyapunov exponent", "Estimate"]), np.log(2), delta=0.05
+        )
+        self.assertAlmostEqual(
+            float(logistic.loc["Correlation dimension", "Estimate"]), 1, delta=0.2
+        )
+        self.assertAlmostEqual(float(logistic.loc["Sample entropy", "Estimate"]), 0.64, delta=0.02)
+        self.assertEqual(noise.loc["Lyapunov exponent", "Estimate"], "–")
+        self.assertGreater(float(noise.loc["Correlation dimension", "Estimate"]), 2.3)
+        self.assertAlmostEqual(float(noise.loc["Sample entropy", "Estimate"]), 2.2, delta=0.4)
+        for table in (logistic, noise):
+            self.assertAlmostEqual(float(table.loc["Hurst (DFA)", "Estimate"]), 0.5, delta=0.2)
 
     def test_controls_pause_resize_and_restart_the_replay(self):
         app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
