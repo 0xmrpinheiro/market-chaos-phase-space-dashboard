@@ -41,12 +41,12 @@ def _delay_embed(series: np.ndarray, delay: int = 1, dim: int = 3) -> np.ndarray
 
 
 def _require(series: np.ndarray, min_len: int) -> Optional[np.ndarray]:
-    """Return the series as float64 if long enough and non-constant, else None."""
+    """Return the series as float64 if it is long enough, has no gaps (NaN or
+    infinity) and is not constant, else None."""
     if series is None or len(series) < min_len:
         return None
     x = np.asarray(series, dtype=np.float64).ravel()
-    x = x[np.isfinite(x)]
-    if len(x) < min_len or np.ptp(x) == 0:
+    if not np.isfinite(x).all() or np.ptp(x) == 0:
         return None
     return x
 
@@ -57,9 +57,13 @@ def _require(series: np.ndarray, min_len: int) -> Optional[np.ndarray]:
 
 
 def _decorrelation_lag(x: np.ndarray) -> int:
-    """First lag where the autocorrelation drops below 1/e (``len(x)`` if none)."""
+    """First lag where the size of the autocorrelation drops below 1/e.
+
+    The sign is ignored, because a wave that goes up and down at each step is
+    as regular as a slow one. Returns ``len(x)`` if there is no such lag.
+    """
     c = x - x.mean()
-    acf = np.correlate(c, c, mode="full")[len(c) - 1 :]
+    acf = np.abs(np.correlate(c, c, mode="full")[len(c) - 1 :])
     below = np.flatnonzero(acf < acf[0] / np.e)
     return int(below[0]) if len(below) else len(c)
 
@@ -75,8 +79,9 @@ def lyapunov_exponent(
     Returns the early slope of the mean log distance between nearest
     neighbors, in units of 1 / step. ``None`` means no exponential scaling
     region was found, which is the normal result for noise. Meant for map-like
-    series sampled once per iteration: slowly varying series are declined, and
-    negative exponents cannot be reported. A value is not a proof of chaos.
+    series sampled once per iteration: slow series and series that go up and
+    down at almost every step are declined, and negative exponents cannot be
+    reported. A value is not a proof of chaos.
 
     Parameters
     ----------
@@ -104,7 +109,8 @@ def lyapunov_exponent(
     if max_t < max(3, horizon) or n_ref < 10:
         return None
 
-    # Guard 1: in a slow series, neighbors stay close because it is smooth.
+    # Guard 1: neighbors stay close in a slow series because it is smooth, and
+    # in one that goes up and down at each step because it is regular.
     lag = _decorrelation_lag(x)
     if lag > 2:
         return None
