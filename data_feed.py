@@ -31,6 +31,7 @@ class MarketFeed:
     """
 
     BASE_VOL = 0.01
+    MAX_LOG_PRICE = 500.0  # keeps the price finite and above zero
     ALPHA = 0.10  # weight of the last squared innovation
     BETA = 0.85   # weight of the last variance
 
@@ -61,7 +62,8 @@ class MarketFeed:
 
         sigma = float(np.sqrt(self.variance))
         innovation = sigma * shock
-        self.log_price += self.config.drift + innovation
+        log_price = self.log_price + self.config.drift + innovation
+        self.log_price = float(np.clip(log_price, -self.MAX_LOG_PRICE, self.MAX_LOG_PRICE))
         self.variance = (
             (1 - self.ALPHA - self.BETA) * self._base_variance()
             + self.ALPHA * innovation**2

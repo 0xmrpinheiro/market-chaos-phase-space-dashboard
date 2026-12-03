@@ -63,6 +63,44 @@ class SimulationTests(TestCase):
         np.testing.assert_array_equal(clean, noisy)
         self.assertGreater(np.std(noisy_returns), np.std(clean_returns))
 
+    def test_drift_is_added_to_every_return(self):
+        flat, _ = simulate(200, drift=0.0, seed=42)
+        for drift in (0.003, -0.003):
+            np.testing.assert_allclose(simulate(200, drift=drift, seed=42)[0] - flat, drift)
+
+    def test_volatility_clusters(self):
+        # A large shock raises the next variance by ALPHA times its square.
+        feed = MarketFeed(FeedConfig(drift=0.0, seed=42))
+        first, second = feed.next_tick(TIME), feed.next_tick(TIME)
+        expected = 0.05 * 0.01**2 + 0.10 * first.return_**2 + 0.85 * first.volatility**2
+        self.assertAlmostEqual(second.volatility**2, expected, places=15)
+
+    def test_observation_noise_only_changes_the_reported_price(self):
+        def log_prices(level):
+            feed = MarketFeed(FeedConfig(seed=42, noise_level=level))
+            ticks = [feed.next_tick(TIME) for _ in range(300)]
+            prices = np.log([tick.price for tick in ticks])
+            # The return is the change of the reported price.
+            np.testing.assert_allclose([tick.return_ for tick in ticks[1:]], np.diff(prices))
+            return prices
+
+        # The noise is the second draw of each tick, and it does not add up.
+        noise = np.random.default_rng(42).standard_normal(600)[1::2]
+        np.testing.assert_allclose(log_prices(0.005) - log_prices(0.0), 0.005 * noise, atol=1e-9)
+
+    def test_price_stays_finite_and_positive_under_extreme_drift(self):
+        for drift in (10.0, -10.0):
+            feed = MarketFeed(FeedConfig(drift=drift, noise_level=0.01, seed=42))
+            for _ in range(200):
+                tick = feed.next_tick(TIME)
+                self.assertTrue(0 < tick.price < np.inf and np.isfinite(tick.return_))
+
+    def test_reset_replays_the_same_ticks(self):
+        feed = MarketFeed(FeedConfig(seed=42, noise_level=0.005))
+        first = [feed.next_tick(TIME) for _ in range(50)]
+        feed.reset()
+        self.assertEqual([feed.next_tick(TIME) for _ in range(50)], first)
+
     def test_shrinking_buffer_keeps_latest_ticks(self):
         feed = MarketFeed(FeedConfig(seed=42))
         ticks = [feed.next_tick(time) for time in pd.date_range("2026-01-01", periods=4, freq="s")]
