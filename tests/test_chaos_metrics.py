@@ -28,12 +28,12 @@ def logistic(n, r, seed=0, noise=0.0, dynamic_noise=0.0):
     """Logistic map with noise added to the output or fed into the map."""
     rng = np.random.default_rng(seed)
     x = rng.uniform(0.1, 0.9)
-    out = np.empty(n + 500)
-    for i in range(len(out)):
-        out[i] = x
-        x = r * x * (1 - x) + dynamic_noise * rng.standard_normal()
+    out = []
+    for shock in rng.standard_normal(n + 500).tolist():
+        out.append(x)
+        x = r * x * (1 - x) + dynamic_noise * shock
         x = min(max(x, 1e-9), 1 - 1e-9)
-    return out[500:] + noise * rng.standard_normal(n)
+    return np.array(out[500:]) + noise * rng.standard_normal(n)
 
 
 def oscillator(n, period, seed, radius=0.98):
