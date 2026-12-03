@@ -11,7 +11,11 @@ export function logisticMap(count, r, start = 0.231) {
 
 export function uniformNoise(count, seed) {
   // Seeded xorshift32 for a replayable illustration, not a security RNG.
-  let state = (seed >>> 0) || 1;
+  // Mix the seed first, so that neighboring seeds start far apart.
+  let state = seed ^ (seed >>> 16);
+  state = Math.imul(state, 0x85ebca6b);
+  state = Math.imul(state ^ (state >>> 13), 0xc2b2ae35);
+  state = (state ^ (state >>> 16)) || 1;
   return Array.from({ length: count }, () => {
     state ^= state << 13;
     state ^= state >>> 17;
