@@ -98,11 +98,12 @@ def _live():
     metric_returns = returns[-METRIC_WINDOW:]
     metrics = window_metrics(metric_returns)
     last_tick = buffer.ticks[-1].timestamp
+    label = symbol.strip() or DEFAULT_SYMBOL
     col1, col2, col3, col4, col5 = st.columns([1.6, 1, 1, 1, 1])
     with col1:
-        st.metric(label=f"{symbol or DEFAULT_SYMBOL} simulated price", value=format_price(current_price), delta=format_percent(current_return))
+        st.metric(label=f"{label} simulated price", value=format_price(current_price), delta=format_percent(current_return))
     with col2:
-        st.metric(label="Lyapunov", value=format_metric(metrics["lyapunov"], 3))
+        st.metric(label="Lyapunov (per step)", value=format_metric(metrics["lyapunov"], 3))
     with col3:
         st.metric(label="Hurst (DFA)", value=format_metric(metrics["hurst"], 2))
     with col4:
@@ -131,7 +132,7 @@ def _live():
 
 
 METRIC_LABELS = {
-    "lyapunov": "Lyapunov exponent",
+    "lyapunov": "Lyapunov exponent (per step)",
     "hurst": "Hurst (DFA)",
     "corr_dim": "Correlation dimension",
     "sampen": "Sample entropy",
@@ -154,12 +155,12 @@ with market_tab:
         st.markdown("""
 | Metric | What this dashboard estimates |
 |--------|-------------------------------|
-| **Lyapunov exponent** | How fast two similar stretches of returns drift apart. A dash means no clear rate was found. That is the normal result for noise, including this simulation. |
-| **Hurst (DFA)** | Whether returns tend to continue (above 0.5) or reverse (below 0.5). Memoryless returns average 0.5, but one window is typically off by 0.07 at 256 ticks and 0.11 at 120. |
+| **Lyapunov exponent** | How fast two similar stretches of returns drift apart, per step (one tick). A dash means no clear rate was found. That is the normal result for noise, including this simulation. |
+| **Hurst (DFA)** | Whether returns tend to continue (above 0.5) or reverse (below 0.5). Memoryless returns average about 0.5, but single windows vary: the standard deviation is 0.07 at 256 ticks and 0.11 at 120. |
 | **Correlation dimension** | How many directions the returns spread into. Noise gets close to 3, the number of values per point. |
 | **Sample entropy** | How irregular the returns are. Higher means fewer patterns repeat. |
 
-All four metrics use returns, not prices, because even a random price walk looks structured. The Lyapunov estimate suits series that jump from value to value, like the logistic map. Random swings with a regular rhythm can still produce a false value now and then, mostly in short windows. Neither the metrics nor the phase-space plot can tell whether a market is chaotic.
+All four metrics use returns, not prices, because even a random price walk looks structured. The Lyapunov estimate suits series that jump from value to value, like the logistic map. Series that change slowly always give a dash. Series that go up and down at almost every step usually do too, even when they are chaotic. Random swings with a very sharp rhythm can still give a false value: at worst in 8% of 120-tick windows and 3% of 256-tick windows. Neither the metrics nor the phase-space plot can tell whether a market is chaotic.
 """)
 
 with reference_tab:

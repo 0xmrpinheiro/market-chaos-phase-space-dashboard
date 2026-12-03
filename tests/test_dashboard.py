@@ -1,3 +1,4 @@
+import base64
 import json
 from pathlib import Path
 from unittest import TestCase
@@ -8,7 +9,14 @@ from streamlit.testing.v1 import AppTest
 
 from chaos_metrics import window_metrics
 from data_feed import FeedConfig, MarketFeed, chaos_noise_reference
-from utils import INITIAL_SAMPLE_TICKS, METRIC_WINDOW, MarketBuffer, format_metric
+from utils import (
+    INITIAL_SAMPLE_TICKS,
+    METRIC_WINDOW,
+    MarketBuffer,
+    format_metric,
+    format_percent,
+    format_price,
+)
 
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
@@ -23,6 +31,14 @@ def simulate(count, **config):
         np.array([tick.return_ for tick in ticks]),
         np.array([tick.volatility for tick in ticks]),
     )
+
+
+def chart_points(chart, axis):
+    """The numbers on one axis of a chart (Plotly may send them as base64)."""
+    values = json.loads(chart.proto.spec)["data"][0][axis]
+    if isinstance(values, dict):
+        return np.frombuffer(base64.b64decode(values["bdata"]), dtype=values["dtype"])
+    return np.array(values)
 
 
 class SimulationTests(TestCase):
@@ -138,21 +154,72 @@ class DashboardSmokeTests(TestCase):
         self.assertEqual(tiles["Hurst (DFA)"], format_metric(on_returns["hurst"], 2))
         # The simulated returns are noise, so there is no exponent to show.
         self.assertIsNone(on_returns["lyapunov"])
-        self.assertEqual(tiles["Lyapunov"], "–")
+        self.assertEqual(tiles["Lyapunov (per step)"], "–")
+
+    def test_metrics_use_the_latest_256_ticks_of_a_longer_chart(self):
+        feed = MarketFeed(FeedConfig(seed=7))
+        buffer = MarketBuffer(window=500)
+        for time in pd.date_range("2026-01-01", periods=400, freq="s", tz="UTC"):
+            buffer.append(feed.next_tick(time))
+        app = AppTest.from_file(str(APP_PATH), default_timeout=30)
+        app.session_state["feed"] = feed
+        app.session_state["market_buffer"] = buffer
+        app.run()
+
+        returns = np.array([tick.return_ for tick in buffer.ticks])
+        expected = window_metrics(returns[-256:])
+        tiles = {tile.label: tile.value for tile in app.metric}
+        for name, label in (("hurst", "Hurst (DFA)"), ("corr_dim", "Corr. Dim."), ("sampen", "SampEn")):
+            shown = format_metric(expected[name], 2)
+            self.assertNotEqual(shown, format_metric(window_metrics(returns)[name], 2))
+            self.assertEqual(tiles[label], shown)
+        self.assertTrue(any("256 metric ticks" in item.value for item in app.caption))
+
+    def test_running_replay_adds_ticks(self):
+        app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+        self.assertEqual(len(app.session_state["market_buffer"]), INITIAL_SAMPLE_TICKS + 1)
+
+    def test_price_tile_and_charts_show_the_ticks(self):
+        app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+        ticks = app.session_state["market_buffer"].ticks
+        prices = [tick.price for tick in ticks]
+        returns = [tick.return_ for tick in ticks]
+
+        self.assertEqual(format_percent(0.0123), "+1.23%")
+        self.assertEqual(app.metric[0].value, format_price(prices[-1]))
+        self.assertEqual(app.metric[0].delta, format_percent(returns[-1]))
+
+        price, phase, scatter = app.get("plotly_chart")[:3]
+        np.testing.assert_array_equal(chart_points(price, "y"), prices)
+        np.testing.assert_array_equal(chart_points(phase, "x"), returns[:-1])
+        np.testing.assert_array_equal(chart_points(phase, "y"), returns[1:])
+        np.testing.assert_array_equal(chart_points(scatter, "x"), [t.volatility for t in ticks])
+        np.testing.assert_array_equal(chart_points(scatter, "y"), returns)
+
+    def test_blank_symbol_falls_back_to_the_default(self):
+        app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+        for text, shown in (("   ", "SIM"), ("", "SIM"), (" ABC ", "ABC")):
+            app.text_input(key="symbol").set_value(text).run()
+            self.assertEqual(app.metric[0].label, f"{shown} simulated price")
 
     def test_reference_tables_show_estimates_next_to_expected_values(self):
         app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
         logistic, noise = (table.value for table in app.table)
 
         self.assertEqual(list(logistic.columns), ["Estimate", "Expected"])
-        self.assertAlmostEqual(
-            float(logistic.loc["Lyapunov exponent", "Estimate"]), np.log(2), delta=0.05
+        self.assertEqual(
+            logistic["Expected"].tolist(), ["0.69 (ln 2)", "about 0.5", "about 1", "about 0.64"]
         )
+        self.assertEqual(
+            noise["Expected"].tolist(), ["– (no value)", "about 0.5", "just under 3", "about 2.2"]
+        )
+        lyapunov = "Lyapunov exponent (per step)"
+        self.assertAlmostEqual(float(logistic.loc[lyapunov, "Estimate"]), np.log(2), delta=0.05)
         self.assertAlmostEqual(
             float(logistic.loc["Correlation dimension", "Estimate"]), 1, delta=0.2
         )
         self.assertAlmostEqual(float(logistic.loc["Sample entropy", "Estimate"]), 0.64, delta=0.02)
-        self.assertEqual(noise.loc["Lyapunov exponent", "Estimate"], "–")
+        self.assertEqual(noise.loc[lyapunov, "Estimate"], "–")
         self.assertGreater(float(noise.loc["Correlation dimension", "Estimate"]), 2.3)
         self.assertAlmostEqual(float(noise.loc["Sample entropy", "Estimate"]), 2.2, delta=0.4)
         for table in (logistic, noise):
@@ -169,12 +236,15 @@ class DashboardSmokeTests(TestCase):
 
         app.selectbox(key="volatility").set_value("high").run()
         self.assertEqual(app.session_state["market_buffer"].ticks[-1].timestamp, last_timestamp)
-        self.assertEqual(app.session_state["feed"].config.vol_regime, "high")
+        app.number_input(key="drift").set_value(0.005).run()
+        app.slider(key="noise").set_value(0.004).run()
+        config = FeedConfig(drift=0.005, vol_regime="high", noise_level=0.004, seed=42)
+        self.assertEqual(app.session_state["feed"].config, config)
 
         app.button(key="restart").click().run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
         self.assertEqual(len(app.session_state["market_buffer"]), 100)
-        feed = MarketFeed(FeedConfig(vol_regime="high", seed=42))
+        feed = MarketFeed(config)
         for _ in range(INITIAL_SAMPLE_TICKS):
             tick = feed.next_tick(last_timestamp)
         self.assertAlmostEqual(app.session_state["market_buffer"].ticks[-1].price, tick.price)
