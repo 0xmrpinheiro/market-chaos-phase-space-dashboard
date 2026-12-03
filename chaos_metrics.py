@@ -1,14 +1,15 @@
 """Chaos-theory metrics computed on a rolling market window.
 
 Implements:
-    * Largest Lyapunov exponent (nearest-neighbor divergence in delay-embedded
-      phase space)
-    * Hurst exponent (rescaled-range analysis)
+    * Largest Lyapunov exponent (Rosenstein's nearest-neighbor divergence in
+      delay-embedded phase space)
+    * Hurst exponent (first-order detrended fluctuation analysis)
     * Correlation dimension (Grassberger-Procaccia)
     * Sample entropy (signal irregularity / complexity)
 
 All functions gracefully return ``None`` when the input is too short or
-degenerate, so the dashboard never crashes on early ticks.
+degenerate, so the dashboard never crashes on early ticks. The Lyapunov
+estimate is also ``None`` when there is no scaling region to measure.
 """
 
 from __future__ import annotations
@@ -55,148 +56,148 @@ def _require(series: np.ndarray, min_len: int) -> Optional[np.ndarray]:
 # ========================================================================= #
 
 
+def _decorrelation_lag(x: np.ndarray) -> int:
+    """First lag where the autocorrelation drops below 1/e (``len(x)`` if none)."""
+    c = x - x.mean()
+    acf = np.correlate(c, c, mode="full")[len(c) - 1 :]
+    below = np.flatnonzero(acf < acf[0] / np.e)
+    return int(below[0]) if len(below) else len(c)
+
+
 def lyapunov_exponent(
     series: np.ndarray,
     delay: int = 1,
     dim: int = 3,
     max_t: Optional[int] = None,
 ) -> Optional[float]:
-    """Estimate the largest Lyapunov exponent using nearest-neighbor divergence.
+    """Estimate the largest Lyapunov exponent with Rosenstein's method.
 
-    A positive estimate means nearby paths separated on this sample. Noise
-    can also produce positive estimates, so this is not a test for chaos.
+    Returns the early slope of the mean log distance between nearest
+    neighbors, in units of 1 / step. ``None`` means no exponential scaling
+    region was found, which is the normal result for noise. Meant for map-like
+    series sampled once per iteration: slowly varying series are declined, and
+    negative exponents cannot be reported. A value is not a proof of chaos.
 
     Parameters
     ----------
     series : 1-D array-like
-        Input time series (e.g. price or returns).
+        Input time series (e.g. returns).
     delay : int
         Time-delay for embedding.
     dim : int
         Embedding dimension.
     max_t : int | None
-        Maximum number of divergence steps to average over.  Defaults to
-        ``len // 4``.
+        Number of steps each pair is followed.  Defaults to 15, or a quarter
+        of the embedded points if that is smaller.
     """
-    x = _require(series, delay * (dim - 1) + 10)
+    x = _require(series, delay * (dim - 1) + 20)
     if x is None:
         return None
 
     embedded = _delay_embed(x, delay=delay, dim=dim)
     n = len(embedded)
-    if n < 10:
-        return None
-
-    # Use a KD-tree-ish nearest neighbor via broadcasting (fine for n <= few
-    # thousand).  Exclude temporally-close points (Theiler window) to avoid
-    # serial correlation.
-    theiler = max(dim, delay)
-    diffs = embedded[:, None, :] - embedded[None, :, :]  # (n, n, dim)
-    dist = np.linalg.norm(diffs, axis=2)  # (n, n)
-    np.fill_diagonal(dist, np.inf)
-
-    # Mask near-neighbors in time.
-    for i in range(n):
-        lo = max(0, i - theiler)
-        hi = min(n, i + theiler + 1)
-        dist[i, lo:hi] = np.inf
-
-    nearest = np.argmin(dist, axis=1)
-    nearest_dist = dist[np.arange(n), nearest]
-
-    # Only keep pairs that start with a meaningful separation.
-    valid = np.isfinite(nearest_dist) & (nearest_dist > 1e-12)
-    if valid.sum() < 5:
-        return None
-
     if max_t is None:
-        max_t = max(1, n // 4)
-
-    # Divergence of each pair over time.
-    div_rates = []
-    for i in np.where(valid)[0]:
-        j = int(nearest[i])
-        d0 = nearest_dist[i]
-        # Follow both trajectories forward, measuring separation at each step.
-        steps = min(max_t, n - 1 - i, n - 1 - j)
-        if steps < 2:
-            continue
-        traj_i = embedded[i : i + steps + 1]
-        traj_j = embedded[j : j + steps + 1]
-        seps = np.linalg.norm(traj_i - traj_j, axis=1)
-        # Avoid log(0).
-        seps = np.clip(seps, 1e-12, None)
-        # Average divergence rate over the trajectory. seps[0] == d0, so start
-        # at index 1 to align with step numbers 1..steps.
-        rates = np.log(seps[1:] / d0) / np.arange(1, steps + 1)
-        div_rates.append(np.mean(rates))
-
-    if not div_rates:
+        max_t = min(15, n // 4)
+    # Steps until two delay vectors stop sharing coordinates.
+    horizon = delay * (dim - 1) + 1
+    n_ref = n - max_t
+    if max_t < max(3, horizon) or n_ref < 10:
         return None
 
-    lam = float(np.mean(div_rates))
-    return lam if np.isfinite(lam) else None
+    # Guard 1: in a slow series, neighbors stay close because it is smooth.
+    lag = _decorrelation_lag(x)
+    if lag > 2:
+        return None
+
+    # Nearest neighbor of each point, skipping points close in time (Theiler
+    # window) and distances that are zero up to rounding.
+    ref = np.arange(n_ref)
+    dist = np.linalg.norm(embedded[:n_ref, None] - embedded[None, :n_ref], axis=2)
+    theiler = min(max(horizon, lag), n // 4)
+    floor = 1e-9 * np.ptp(x)
+    dist[np.abs(ref[:, None] - ref) <= theiler] = np.inf
+    dist[dist <= floor] = np.inf
+    nearest = np.argmin(dist, axis=1)
+    valid = np.isfinite(dist[ref, nearest])
+    if valid.sum() < 10:
+        return None
+
+    # Log distance of every pair after 0..max_t steps.
+    steps = np.arange(max_t + 1)
+    i = ref[valid][:, None] + steps
+    j = nearest[valid][:, None] + steps
+    seps = np.linalg.norm(embedded[i] - embedded[j], axis=2)
+    log_seps = np.log(np.maximum(seps, floor))
+
+    # Guard 2: the mean curve must rise in a straight line before saturating.
+    curve = log_seps.mean(axis=0)
+    rise = curve.max() - curve[0]
+    if rise < 0.5:
+        return None
+    end = int(np.argmax(curve >= curve[0] + 0.75 * rise))
+    if end < 4:
+        return None
+    slope, intercept = np.polyfit(steps[:end], curve[:end], 1)
+    residual = curve[:end] - (slope * steps[:end] + intercept)
+    total = curve[:end] - curve[:end].mean()
+    if 1 - (residual @ residual) / (total @ total) < 0.99:
+        return None
+
+    # Guard 3: under deterministic growth, closer pairs stay closer (log-log
+    # slope near 1). Under noise the later distance forgets the first (near 0).
+    first = log_seps[:, 0] - log_seps[:, 0].mean()
+    later = log_seps[:, horizon] - log_seps[:, horizon].mean()
+    if first @ later < 0.5 * (first @ first):
+        return None
+
+    return float(slope) if slope > 0 else None
 
 
 # ========================================================================= #
-# Hurst exponent (rescaled-range analysis)
+# Hurst exponent (detrended fluctuation analysis)
 # ========================================================================= #
 
 
-def hurst_exponent(series: np.ndarray, min_lag: int = 10, max_lag: int | None = None) -> Optional[float]:
-    """Estimate the Hurst exponent via classical rescaled-range (R/S) analysis.
+def hurst_exponent(
+    series: np.ndarray, min_scale: int = 8, max_scale: Optional[int] = None
+) -> Optional[float]:
+    """Estimate the Hurst exponent of increments with first-order DFA.
+
+    Pass increments (e.g. returns), not price levels.
 
     H < 0.5 : anti-persistence
-    H ≈ 0.5 : consistent with uncorrelated increments when applied to returns
+    H ≈ 0.5 : consistent with uncorrelated increments
     H > 0.5 : persistence
     """
-    x = _require(series, 2 * min_lag + 1)
+    x = _require(series, 64)
     if x is None:
         return None
 
     n = len(x)
-    if max_lag is None:
-        max_lag = max(min_lag + 1, n // 4)
-    max_lag = min(max_lag, n // 2)
-    if max_lag <= min_lag:
+    if max_scale is None:
+        max_scale = n // 4
+    scales = np.unique(np.geomspace(min_scale, max_scale, 7).round().astype(int))
+    if len(scales) < 4 or scales[0] < 4 or scales[-1] > n:
         return None
 
-    lags = np.arange(min_lag, max_lag + 1)
-    rs_values = []
+    profile = np.cumsum(x - x.mean())
+    fluctuations = []
+    for scale in scales:
+        # Windows counted from the start and from the end, so no point is lost.
+        used = n // scale * scale
+        windows = np.concatenate(
+            [profile[:used].reshape(-1, scale), profile[n - used :].reshape(-1, scale)]
+        )
+        t = np.arange(scale) - (scale - 1) / 2
+        centered = windows - windows.mean(axis=1, keepdims=True)
+        slopes = centered @ t / (t @ t)
+        residuals = centered - slopes[:, None] * t
+        fluctuations.append(np.sqrt(np.mean(residuals**2)))
 
-    for lag in lags:
-        # Split into non-overlapping blocks of size `lag`.
-        n_blocks = n // lag
-        if n_blocks < 2:
-            continue
-        rs_block = []
-        for b in range(n_blocks):
-            block = x[b * lag : (b + 1) * lag]
-            mean = block.mean()
-            deviations = block - mean
-            cumdev = np.cumsum(deviations)
-            r = cumdev.max() - cumdev.min()
-            s = block.std(ddof=1)
-            if s > 1e-12:
-                rs_block.append(r / s)
-        if rs_block:
-            rs_values.append(float(np.mean(rs_block)))
-
-    if len(rs_values) < 3:
+    fluctuations = np.array(fluctuations)
+    if np.any(fluctuations <= 1e-12 * np.ptp(x)):
         return None
-
-    rs_values = np.array(rs_values)
-    lags_used = lags[: len(rs_values)]
-
-    # Regress log(R/S) on log(lag); slope = H.
-    l1 = np.log(lags_used)
-    l2 = np.log(rs_values)
-    A = np.vstack([l1, np.ones_like(l1)]).T
-    try:
-        slope, _ = np.linalg.lstsq(A, l2, rcond=None)[0]
-    except np.linalg.LinAlgError:
-        return None
-    h = float(slope)
+    h = float(np.polyfit(np.log(scales), np.log(fluctuations), 1)[0])
     return h if np.isfinite(h) else None
 
 
@@ -292,31 +293,21 @@ def sample_entropy(
     if x is None:
         return None
 
-    n = len(x)
     tol = tolerance_frac * np.std(x)
     if tol <= 0:
         return None
 
-    def _count_matches(m: int) -> int:
-        # Build embedded vectors of length m.
-        emb = np.array([x[i : i + m] for i in range(n - m + 1)])
-        count = 0
-        for i in range(len(emb)):
-            for j in range(i + 1, len(emb)):
-                if np.max(np.abs(emb[i] - emb[j])) <= tol:
-                    count += 1
-        return count
-
-    try:
-        a = _count_matches(dim)
-        b = _count_matches(dim + 1)
-    except MemoryError:
+    # Both lengths use the same n - dim starting points.
+    templates = np.lib.stride_tricks.sliding_window_view(x, dim + 1)
+    close = np.abs(templates[:, None] - templates[None]) <= tol
+    matches = close[:, :, :dim].all(axis=2)
+    # Count each pair once, without self-matches.
+    b = (int(matches.sum()) - len(templates)) // 2
+    a = (int((matches & close[:, :, dim]).sum()) - len(templates)) // 2
+    if a == 0 or b == 0:
         return None
 
-    if b == 0 or a == 0:
-        return None
-
-    return float(-np.log(b / a))
+    return float(-np.log(a / b))
 
 
 # ========================================================================= #

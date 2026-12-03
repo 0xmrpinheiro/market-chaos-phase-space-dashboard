@@ -108,7 +108,7 @@ def _live():
     metric_prices = prices[-METRIC_WINDOW:]
     metric_returns = returns[-METRIC_WINDOW:]
     lyap = lyapunov_exponent(metric_prices, delay=1, dim=3)
-    hurst = hurst_exponent(metric_returns, min_lag=10)
+    hurst = hurst_exponent(metric_returns)
     corr_dim = correlation_dimension(metric_prices, delay=1, dim=3)
     sampen = sample_entropy(metric_returns, dim=2, tolerance_frac=0.2)
     regime_key = classify_regime(lyap, hurst)
@@ -124,7 +124,7 @@ def _live():
     with col2:
         st.metric(label="Lyapunov", value=format_metric(lyap, 3))
     with col3:
-        st.metric(label="Hurst", value=format_metric(hurst, 3))
+        st.metric(label="Hurst (DFA)", value=format_metric(hurst, 2))
     with col4:
         st.metric(label="Corr. Dim.", value=format_metric(corr_dim, 2))
     with col5:
