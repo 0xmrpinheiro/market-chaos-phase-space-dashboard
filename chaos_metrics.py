@@ -311,24 +311,15 @@ def sample_entropy(
 
 
 # ========================================================================= #
-# Regime classifier
+# All metrics of one window
 # ========================================================================= #
 
 
-def classify_regime(
-    lyapunov: Optional[float],
-    hurst: Optional[float],
-) -> str:
-    """Label estimated behavior using illustrative, uncalibrated thresholds."""
-    has_lyapunov = lyapunov is not None and np.isfinite(lyapunov)
-    has_hurst = hurst is not None and np.isfinite(hurst)
-    if not has_lyapunov and not has_hurst:
-        return "warming_up"
-    if has_lyapunov and lyapunov > 0.05:
-        return "high_divergence"
-    if has_hurst:
-        if hurst > 0.55:
-            return "trending"
-        if hurst < 0.45:
-            return "mean_reverting"
-    return "no_signal"
+def window_metrics(series: np.ndarray) -> dict[str, Optional[float]]:
+    """Compute the four dashboard metrics on one stationary series."""
+    return {
+        "lyapunov": lyapunov_exponent(series, delay=1, dim=3),
+        "hurst": hurst_exponent(series),
+        "corr_dim": correlation_dimension(series, delay=1, dim=3),
+        "sampen": sample_entropy(series, dim=2, tolerance_frac=0.2),
+    }

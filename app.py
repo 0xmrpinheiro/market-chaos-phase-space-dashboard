@@ -9,20 +9,12 @@ Requires:
 
 from __future__ import annotations
 
-from collections import deque
-
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from chaos_metrics import (
-    classify_regime,
-    correlation_dimension,
-    hurst_exponent,
-    lyapunov_exponent,
-    sample_entropy,
-)
+from chaos_metrics import window_metrics
 from data_feed import FeedConfig, MarketFeed, chaos_noise_reference
 from utils import (
     DEFAULT_SYMBOL,
@@ -30,7 +22,6 @@ from utils import (
     INITIAL_SAMPLE_TICKS,
     MAX_WINDOW,
     METRIC_WINDOW,
-    REGIME_NAMES,
     MarketBuffer,
     format_metric,
     format_percent,
@@ -85,7 +76,6 @@ if restart or "feed" not in st.session_state:
         buffer.append(feed.next_tick(now - pd.Timedelta(seconds=offset)))
     st.session_state["feed"] = feed
     st.session_state["market_buffer"] = buffer
-    st.session_state["regime_history"] = deque(maxlen=200)
 
 feed = st.session_state["feed"]
 feed.config = config
@@ -105,43 +95,31 @@ def _live():
     n = len(df)
     current_price = float(prices[-1])
     current_return = float(returns[-1])
-    metric_prices = prices[-METRIC_WINDOW:]
     metric_returns = returns[-METRIC_WINDOW:]
-    lyap = lyapunov_exponent(metric_prices, delay=1, dim=3)
-    hurst = hurst_exponent(metric_returns)
-    corr_dim = correlation_dimension(metric_prices, delay=1, dim=3)
-    sampen = sample_entropy(metric_returns, dim=2, tolerance_frac=0.2)
-    regime_key = classify_regime(lyap, hurst)
-    regime_hist = st.session_state["regime_history"]
+    metrics = window_metrics(metric_returns)
     last_tick = buffer.ticks[-1].timestamp
-    if not regime_hist or last_tick > regime_hist[-1][0]:
-        regime_hist.append((last_tick, regime_key))
-    else:
-        regime_hist[-1] = (last_tick, regime_key)
     col1, col2, col3, col4, col5 = st.columns([1.6, 1, 1, 1, 1])
     with col1:
         st.metric(label=f"{symbol or DEFAULT_SYMBOL} simulated price", value=format_price(current_price), delta=format_percent(current_return))
     with col2:
-        st.metric(label="Lyapunov", value=format_metric(lyap, 3))
+        st.metric(label="Lyapunov", value=format_metric(metrics["lyapunov"], 3))
     with col3:
-        st.metric(label="Hurst (DFA)", value=format_metric(hurst, 2))
+        st.metric(label="Hurst (DFA)", value=format_metric(metrics["hurst"], 2))
     with col4:
-        st.metric(label="Corr. Dim.", value=format_metric(corr_dim, 2))
+        st.metric(label="Corr. Dim.", value=format_metric(metrics["corr_dim"], 2))
     with col5:
-        st.metric(label="SampEn", value=format_metric(sampen, 2))
+        st.metric(label="SampEn", value=format_metric(metrics["sampen"], 2))
     st.caption(
-        f"Heuristic label: {REGIME_NAMES[regime_key]} · {n}/{buffer.window} chart ticks · "
-        f"{len(metric_prices)} metric ticks · Last tick {last_tick:%H:%M:%S} UTC"
+        f"{n}/{buffer.window} chart ticks · "
+        f"{len(metric_returns)} metric ticks · Last tick {last_tick:%H:%M:%S} UTC"
     )
     price_fig = go.Figure()
     price_fig.add_trace(go.Scatter(x=df["timestamp"], y=df["price"], mode="lines", name="Price", line=dict(color="#3b82f6", width=2)))
     price_fig.update_layout(title="Simulated price", xaxis_title="Time (UTC)", yaxis_title="Price", height=260, margin=dict(l=40, r=20, t=40, b=30), hovermode="x unified")
     if n > 2:
         phase_fig = go.Figure()
-        phase_fig.add_trace(go.Scatter(x=prices[:-1], y=prices[1:], mode="markers", marker=dict(size=4, color=np.arange(n - 1), colorscale="Viridis", showscale=True, colorbar=dict(title="Time"), line=dict(width=0.3, color="#475569")), name="Delay embedding"))
-        pmin, pmax = float(prices.min()), float(prices.max())
-        phase_fig.add_trace(go.Scatter(x=[pmin, pmax], y=[pmin, pmax], mode="lines", line=dict(color="#ef4444", width=1, dash="dot"), name="price[t] = price[t-1]", showlegend=True))
-        phase_fig.update_layout(title="Phase space: consecutive prices", xaxis_title="Price at t−1", yaxis_title="Price at t", height=260, margin=dict(l=40, r=20, t=40, b=30), showlegend=False)
+        phase_fig.add_trace(go.Scatter(x=returns[:-1], y=returns[1:], mode="markers", marker=dict(size=4, color=np.arange(n - 1), colorscale="Viridis", showscale=True, colorbar=dict(title="Time"), line=dict(width=0.3, color="#475569")), name="Delay embedding"))
+        phase_fig.update_layout(title="Phase space: consecutive returns", xaxis_title="Log return at t−1", yaxis_title="Log return at t", height=260, margin=dict(l=40, r=20, t=40, b=30), showlegend=False)
         price_panel, phase_panel = st.columns(2)
         price_panel.plotly_chart(price_fig, width="stretch", key="price")
         phase_panel.plotly_chart(phase_fig, width="stretch", key="phase")
@@ -150,14 +128,6 @@ def _live():
     rv_fig.add_hline(y=0, line_dash="dot", line_color="#64748b", line_width=1)
     rv_fig.update_layout(title="Returns vs. simulated volatility", xaxis_title="Volatility (\u03c3 of the tick)", yaxis_title="Log return", height=260, margin=dict(l=40, r=20, t=40, b=30))
     st.plotly_chart(rv_fig, width="stretch", key="returns")
-    if len(regime_hist) > 1:
-        hist_df = pd.DataFrame(regime_hist, columns=["timestamp", "regime"])
-        hist_df["label"] = hist_df["regime"].map(REGIME_NAMES)
-        hist_fig = go.Figure()
-        hist_fig.add_trace(go.Scatter(x=hist_df["timestamp"], y=hist_df["label"], mode="lines+markers", line=dict(color="#2563eb", width=2), marker=dict(size=5)))
-        hist_fig.update_yaxes(categoryorder="array", categoryarray=list(REGIME_NAMES.values()))
-        hist_fig.update_layout(title="Heuristic label history", xaxis_title="Time (UTC)", height=200, margin=dict(l=40, r=20, t=40, b=20))
-        st.plotly_chart(hist_fig, width="stretch", key="history")
 
 
 market_tab, reference_tab = st.tabs(["Market simulation", "Chaos vs. noise"])
@@ -167,12 +137,12 @@ with market_tab:
         st.markdown("""
 | Metric | What this dashboard estimates |
 |--------|-------------------------------|
-| **Lyapunov exponent** | Divergence of nearby paths in the price embedding. Noise can also give a positive estimate. |
-| **Hurst exponent** | Persistence (above 0.5) or anti-persistence (below 0.5) of simulated returns. |
-| **Correlation dimension** | How pairwise distances scale in the price embedding; sensitive to the embedding and sample. |
-| **Sample entropy** | Irregularity in the simulated returns; higher values mean fewer patterns repeat within the selected tolerance. |
+| **Lyapunov exponent** | How fast two similar stretches of returns drift apart. A dash means no clear rate was found. That is the normal result for noise, including this simulation. |
+| **Hurst (DFA)** | Whether returns tend to continue (above 0.5) or reverse (below 0.5). Memoryless returns average 0.5, but one window is typically off by 0.07 at 256 ticks and 0.11 at 120. |
+| **Correlation dimension** | How many directions the returns spread into. Noise gets close to 3, the number of values per point. |
+| **Sample entropy** | How irregular the returns are. Higher means fewer patterns repeat. |
 
-The labels use illustrative thresholds, not a validated classifier. Neither the metrics nor the phase-space plot diagnoses chaos in a financial market.
+All four metrics use returns, not prices, because even a random price walk looks structured. The Lyapunov estimate suits series that jump from value to value, like the logistic map. Random swings with a regular rhythm can still produce a false value now and then, mostly in short windows. Neither the metrics nor the phase-space plot can tell whether a market is chaotic.
 """)
 
 with reference_tab:

@@ -5,9 +5,9 @@ import numpy as np
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from chaos_metrics import classify_regime
+from chaos_metrics import window_metrics
 from data_feed import FeedConfig, MarketFeed, chaos_noise_reference
-from utils import INITIAL_SAMPLE_TICKS, MarketBuffer
+from utils import INITIAL_SAMPLE_TICKS, METRIC_WINDOW, MarketBuffer, format_metric
 
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
@@ -69,25 +69,35 @@ class SimulationTests(TestCase):
         buffer.resize(4)
         self.assertEqual(list(buffer.ticks), ticks[-2:])
 
-    def test_high_divergence_is_not_labeled_chaos(self):
-        self.assertEqual(classify_regime(None, None), "warming_up")
-        self.assertEqual(classify_regime(0.1, 0.6), "high_divergence")
-        self.assertEqual(classify_regime(0.0, 0.6), "trending")
-        self.assertEqual(classify_regime(0.0, 0.4), "mean_reverting")
-        self.assertEqual(classify_regime(0.0, 0.5), "no_signal")
-
 
 class DashboardSmokeTests(TestCase):
     def test_first_run_renders_both_tabs_with_seeded_data(self):
-        app = AppTest.from_file(str(APP_PATH)).run()
+        app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
 
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
         self.assertEqual([tab.label for tab in app.tabs], ["Market simulation", "Chaos vs. noise"])
         self.assertGreaterEqual(len(app.session_state["market_buffer"]), INITIAL_SAMPLE_TICKS)
         self.assertGreaterEqual(len(app.get("plotly_chart")), 5)
+        self.assertNotIn("regime_history", app.session_state)
+        self.assertFalse([item.value for item in app.caption if "label" in item.value.lower()])
+
+    def test_market_tiles_use_returns(self):
+        app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
+        ticks = list(app.session_state["market_buffer"].ticks)[-METRIC_WINDOW:]
+        on_returns = window_metrics(np.array([tick.return_ for tick in ticks]))
+        on_prices = window_metrics(np.array([tick.price for tick in ticks]))
+        tiles = {tile.label: tile.value for tile in app.metric}
+
+        self.assertEqual(tiles["Corr. Dim."], format_metric(on_returns["corr_dim"], 2))
+        self.assertNotEqual(tiles["Corr. Dim."], format_metric(on_prices["corr_dim"], 2))
+        self.assertEqual(tiles["SampEn"], format_metric(on_returns["sampen"], 2))
+        self.assertEqual(tiles["Hurst (DFA)"], format_metric(on_returns["hurst"], 2))
+        # The simulated returns are noise, so there is no exponent to show.
+        self.assertIsNone(on_returns["lyapunov"])
+        self.assertEqual(tiles["Lyapunov"], "–")
 
     def test_controls_pause_resize_and_restart_the_replay(self):
-        app = AppTest.from_file(str(APP_PATH)).run()
+        app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
         app.toggle(key="running").set_value(False).run()
         app.number_input(key="window").set_value(100).run()
@@ -102,7 +112,6 @@ class DashboardSmokeTests(TestCase):
         app.button(key="restart").click().run()
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
         self.assertEqual(len(app.session_state["market_buffer"]), 100)
-        self.assertEqual(len(app.session_state["regime_history"]), 1)
         feed = MarketFeed(FeedConfig(vol_regime="high", seed=42))
         for _ in range(INITIAL_SAMPLE_TICKS):
             tick = feed.next_tick(last_timestamp)

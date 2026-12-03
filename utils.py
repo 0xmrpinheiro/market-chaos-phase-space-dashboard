@@ -20,14 +20,6 @@ METRIC_WINDOW = 256
 INITIAL_SAMPLE_TICKS = 120
 DEFAULT_SYMBOL = "SIM"
 
-REGIME_NAMES = {
-    "warming_up": "Not enough data",
-    "no_signal": "No strong signal",
-    "mean_reverting": "Anti-persistent returns",
-    "trending": "Persistent returns",
-    "high_divergence": "High estimated divergence",
-}
-
 
 # ---------------------------------------------------------------------------
 # Rolling buffer backed by a deque for O(1) append/pop
