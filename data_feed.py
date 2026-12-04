@@ -1,9 +1,8 @@
-"""Simulated real-time market data generator.
+"""Simulated market data generator.
 
 Produces a stream of ticks using stochastic log returns with configurable
 volatility and clustering. Entirely offline -- no API keys or
-network access required.  Swap this module for a real WebSocket/REST feed
-without changing the UI layer.
+network access required.
 """
 
 from __future__ import annotations
@@ -18,64 +17,70 @@ from utils import Tick
 
 @dataclass
 class FeedConfig:
-    symbol: str = "SPX"
     drift: float = 0.0002          # per-tick expected return
     vol_regime: str = "medium"     # low | medium | high
-    noise_level: float = 0.02      # additional observation noise
+    noise_level: float = 0.0       # noise on the reported log price only
     seed: int | None = None
 
 
 class MarketFeed:
-    """Generates a single random-walk price path with regime-dependent vol."""
+    """Generates a single random-walk price path with clustered volatility.
+
+    The variance follows a GARCH(1,1) recursion. Because ALPHA + BETA < 1 it is
+    stationary, and the long-run variance is the base variance of the setting.
+    """
+
+    BASE_VOL = 0.01
+    MAX_LOG_PRICE = 500.0  # keeps the price finite and above zero
+    ALPHA = 0.10  # weight of the last squared innovation
+    BETA = 0.85   # weight of the last variance
 
     VOL_MULTIPLIERS = {"low": 0.5, "medium": 1.0, "high": 2.0}
 
     def __init__(self, config: FeedConfig | None = None) -> None:
         self.config = config or FeedConfig()
-        self.rng = np.random.default_rng(self.config.seed)
-        self.price = 100.0
-        self.last_return = 0.0
-        # Volatility clustering: current vol decays toward baseline but is
-        # kicked upward by recent absolute returns (GARCH-like).
-        self.cluster_vol = 0.01
-        self.tick_index = 0
+        self.reset()
 
     # ------------------------------------------------------------------ #
     def reset(self, price: float = 100.0) -> None:
         self.price = price
-        self.last_return = 0.0
-        self.cluster_vol = 0.01
-        self.tick_index = 0
+        self.log_price = float(np.log(price))      # without observation noise
+        self.observed_log_price = self.log_price   # what the ticks report
+        self.variance = self._base_variance()
         self.rng = np.random.default_rng(self.config.seed)
+
+    def _base_variance(self) -> float:
+        multiplier = self.VOL_MULTIPLIERS.get(self.config.vol_regime, 1.0)
+        return (self.BASE_VOL * multiplier) ** 2
 
     # ------------------------------------------------------------------ #
     def next_tick(self, timestamp: pd.Timestamp) -> Tick:
         """Advance the simulation by one tick and return the new Tick."""
-        self.tick_index += 1
-
-        # Regime-dependent base volatility.
-        base_vol = 0.01 * self.VOL_MULTIPLIERS.get(self.config.vol_regime, 1.0)
-
-        # GARCH-like clustering: vol reacts to the size of the last return.
+        # Always draw both, so equal seeds give equal shocks at any noise level.
         shock = self.rng.standard_normal()
-        innovation = self.cluster_vol * shock
-        ret = self.config.drift + innovation + self.config.noise_level * self.rng.standard_normal()
+        observation_noise = self.config.noise_level * self.rng.standard_normal()
 
-        # Update clustering state (mean-reverting toward base_vol, boosted by |ret|).
-        self.cluster_vol = 0.95 * self.cluster_vol + 0.05 * base_vol + 0.3 * abs(ret)
-        self.cluster_vol = float(np.clip(self.cluster_vol, 0.001, 0.05))
+        sigma = float(np.sqrt(self.variance))
+        innovation = sigma * shock
+        log_price = self.log_price + self.config.drift + innovation
+        self.log_price = float(np.clip(log_price, -self.MAX_LOG_PRICE, self.MAX_LOG_PRICE))
+        self.variance = (
+            (1 - self.ALPHA - self.BETA) * self._base_variance()
+            + self.ALPHA * innovation**2
+            + self.BETA * self.variance
+        )
 
-        # Update price (geometric Brownian step).
-        self.price = float(self.price * np.exp(ret))
-        self.last_return = ret
+        # The noise changes the reported price, never the state behind it.
+        observed = self.log_price + observation_noise
+        ret = observed - self.observed_log_price
+        self.observed_log_price = observed
+        self.price = float(np.exp(observed))
 
-        # Store the instantaneous cluster volatility.
         return Tick(
             timestamp=timestamp,
             price=self.price,
             return_=ret,
-            velocity=ret,  # first difference of price proxy
-            volatility=self.cluster_vol,
+            volatility=sigma,  # the value that generated this return
         )
 
 

@@ -18,15 +18,7 @@ DEFAULT_WINDOW = 500
 MAX_WINDOW = 2000
 METRIC_WINDOW = 256
 INITIAL_SAMPLE_TICKS = 120
-DEFAULT_SYMBOL = "SPX"
-
-REGIME_NAMES = {
-    "warming_up": "Not enough data",
-    "no_signal": "No strong signal",
-    "mean_reverting": "Anti-persistent returns",
-    "trending": "Persistent returns",
-    "high_divergence": "High estimated divergence",
-}
+DEFAULT_SYMBOL = "SIM"
 
 
 # ---------------------------------------------------------------------------
@@ -39,7 +31,6 @@ class Tick:
     timestamp: pd.Timestamp
     price: float
     return_: float
-    velocity: float
     volatility: float
 
 
@@ -62,7 +53,7 @@ class MarketBuffer:
     def to_dataframe(self) -> pd.DataFrame:
         if not self.ticks:
             return pd.DataFrame(
-                columns=["timestamp", "price", "return", "velocity", "volatility"]
+                columns=["timestamp", "price", "return", "volatility"]
             )
         return pd.DataFrame(
             [
@@ -70,7 +61,6 @@ class MarketBuffer:
                     "timestamp": t.timestamp,
                     "price": t.price,
                     "return": t.return_,
-                    "velocity": t.velocity,
                     "volatility": t.volatility,
                 }
                 for t in self.ticks
