@@ -1,0 +1,4 @@
+# Settings for running the tests with bare `pytest`. This repository is not a package.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
