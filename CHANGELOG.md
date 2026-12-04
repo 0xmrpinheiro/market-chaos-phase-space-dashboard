@@ -1,0 +1,46 @@
+# Changelog
+
+All notable changes to this project are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There are no
+released versions yet.
+
+## Unreleased
+
+### Fixed
+
+- The volatility setting now changes the simulated volatility. Before, the
+  variance recursion got stuck at its upper limit, so low, medium and high
+  looked the same. Low, medium and high now give a long-run standard deviation
+  of 0.5%, 1% and 2% per tick.
+- Observation noise changes only the reported price, not the price itself or
+  its volatility.
+- The simulated price stays finite and above zero.
+- Neighbouring seeds in the browser demo no longer give similar noise.
+- A blank symbol falls back to the default label.
+
+### Changed
+
+- New estimators. The Lyapunov exponent follows Rosenstein's method and gives
+  no value when it finds no clear rate. Hurst uses detrended fluctuation
+  analysis (DFA). Sample entropy uses the standard template count.
+- All four metrics use returns, not prices.
+- Metrics give no value for series with a gap, and the Lyapunov estimate gives
+  no value for fast rhythms.
+- The Lyapunov value is labelled "per step".
+
+### Removed
+
+- The "regime" label and its history chart. Its thresholds were made up and
+  never checked.
+
+### Added
+
+- Known-answer tests for every estimator, with noise and fake-rhythm controls
+  that must give no Lyapunov value.
+- The "Chaos vs. noise" tab shows the expected value next to each estimate.
+- The README lists the measured limits of the metrics.
+- CI runs the tests on Python 3.11 to 3.15 on Linux, macOS and Windows, runs
+  the README quick start on each system, audits the dependencies with
+  pip-audit, and runs every week.
+- `pyproject.toml` with pytest settings, so bare `pytest` works.
+- Weekly Dependabot updates for Python packages and GitHub Actions.
