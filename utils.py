@@ -124,14 +124,18 @@ def format_band(band, ndigits: int = 2) -> str:
 
 
 def lyapunov_reading(iaaft_band) -> str:
-    """Show the exponent only if no linear-noise surrogate gives one too."""
+    """Show the exponent only if no linear-noise surrogate gives one too.
+
+    When it is hidden, say what happened rather than what it means: even one
+    copy with a value hides it, while the rank p-value can still be 0.05.
+    """
     if iaaft_band.value is None:
         return "–"
     if iaaft_band.n_valid == 0:
         return f"{iaaft_band.value:.3f}"
     return (
-        "not distinguishable from linear noise "
-        f"({iaaft_band.n_valid} of {iaaft_band.n_surrogates})"
+        f"hidden: {iaaft_band.n_valid} of {iaaft_band.n_surrogates} "
+        "linear-noise copies also gave a value"
     )
 
 

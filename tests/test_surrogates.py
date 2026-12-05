@@ -203,16 +203,31 @@ class KnownAnswerTests(TestCase):
         self.assertTrue(surrogate_band(series, hurst_exponent, "shuffle").outside)
         self.assertFalse(surrogate_band(series, hurst_exponent, "iaaft").outside)
 
-    def test_lyapunov_value_on_a_noisy_rhythm_is_never_shown_ungated(self):
-        # A linear oscillator with period 30, kicked by noise: no chaos.
-        for n in (120, 256):
-            for seed in range(30):
-                series = oscillator(n, 30, seed)
-                if lyapunov_exponent(series) is not None:
-                    band = surrogate_band(
-                        series, lyapunov_exponent, "iaaft", seed=seed, none_is_lowest=True
+    def test_lyapunov_gate_hides_false_values_when_a_linear_copy_has_one(self):
+        # Sharp linear rhythms kicked by noise (no chaos) that fool the estimator.
+        # These seeds give 5 false values in 120-point windows and 1 in 256-point
+        # windows; IAAFT copies also give a value for 2 of them, which are hidden.
+        hidden, shown = [], []
+        for n, period, seeds in ((120, 3.3, range(80, 110)), (256, 3.46, range(30))):
+            for seed in seeds:
+                series = oscillator(n, period, seed, radius=0.999)
+                value = lyapunov_exponent(series)
+                if value is None:
+                    continue
+                band = surrogate_band(
+                    series, lyapunov_exponent, "iaaft", seed=seed, none_is_lowest=True
+                )
+                reading = lyapunov_reading(band)
+                if reading.startswith("hidden"):
+                    self.assertGreater(band.n_valid, 0)
+                    self.assertEqual(
+                        reading, f"hidden: {band.n_valid} of 39 linear-noise copies also gave a value"
                     )
-                    self.assertTrue(lyapunov_reading(band).startswith("not distinguishable"))
+                    hidden.append((n, seed))
+                else:
+                    self.assertEqual((band.n_valid, reading), (0, f"{value:.3f}"))
+                    shown.append((n, seed))
+        self.assertGreaterEqual(len(hidden), 1, (hidden, shown))
 
 
 class BandTableTests(TestCase):
@@ -221,7 +236,13 @@ class BandTableTests(TestCase):
         mimicked = SurrogateBand("iaaft", 0.31, (0.2, 0.4) + (None,) * 37, none_is_lowest=True)
         self.assertEqual(lyapunov_reading(clean), "0.690")
         self.assertEqual(
-            lyapunov_reading(mimicked), "not distinguishable from linear noise (2 of 39)"
+            lyapunov_reading(mimicked), "hidden: 2 of 39 linear-noise copies also gave a value"
+        )
+        # One copy with a value hides the exponent, though its p-value is still 0.05.
+        once = SurrogateBand("iaaft", 0.5, (0.1,) + (None,) * 38, none_is_lowest=True)
+        self.assertAlmostEqual(once.p_value, 0.05)
+        self.assertEqual(
+            lyapunov_reading(once), "hidden: 1 of 39 linear-noise copies also gave a value"
         )
         self.assertEqual(lyapunov_reading(SurrogateBand("iaaft", None, (None,), True)), "–")
         self.assertEqual(format_band(clean), "no value in any of 39")
