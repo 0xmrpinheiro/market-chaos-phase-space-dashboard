@@ -9,20 +9,34 @@ Requires:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from chaos_metrics import window_metrics
+from chaos_metrics import SURROGATE_COUNT, surrogate_bands, window_metrics
 from data_feed import FeedConfig, MarketFeed, chaos_noise_reference
+from series_io import (
+    MAX_ROWS,
+    MAX_UPLOAD_MB,
+    TRANSFORMS,
+    SeriesError,
+    default_transform,
+    guess_columns,
+    prepare_series,
+    read_csv,
+)
 from utils import (
     DEFAULT_SYMBOL,
     DEFAULT_WINDOW,
     INITIAL_SAMPLE_TICKS,
     MAX_WINDOW,
+    METRIC_LABELS,
     METRIC_WINDOW,
     MarketBuffer,
+    band_table,
     format_metric,
     format_percent,
     format_price,
@@ -37,8 +51,9 @@ st.set_page_config(
 
 st.title("Market Chaos & Phase-Space Dashboard")
 st.caption(
-    "Explore a simulated market feed and compare deterministic chaos with noise. "
-    "No live market data or API keys."
+    "A teaching explorer for chaos versus noise: a simulated market feed, two reference "
+    "signals and your own CSV series, each compared with surrogate data. Not a chaos "
+    "detector and not a trading tool. No live market data or API keys."
 )
 
 defaults = FeedConfig()
@@ -131,16 +146,43 @@ def _live():
     st.plotly_chart(rv_fig, width="stretch", key="returns")
 
 
-METRIC_LABELS = {
-    "lyapunov": "Lyapunov exponent (per step)",
-    "hurst": "Hurst (DFA)",
-    "corr_dim": "Correlation dimension",
-    "sampen": "Sample entropy",
-}
 REFERENCE_EXPECTED = {
     "logistic_map": ["0.69 (ln 2)", "about 0.5", "about 1", "about 0.64"],
     "uniform_noise": ["– (no value)", "about 0.5", "just under 3", "about 2.2"],
 }
+EXAMPLES_DIR = Path(__file__).resolve().parent / "examples"
+EXAMPLES = {
+    "Example: logistic map (chaos)": "logistic_map.csv",
+    "Example: AR(1) (linear noise with memory)": "ar1.csv",
+    "Example: GARCH returns (volatility clustering)": "volatility_clustering.csv",
+    "Example: simulated prices": "simulated_prices.csv",
+}
+UPLOAD = "Upload a CSV file"
+TRANSFORM_LABELS = {
+    "as is": "Use the values as they are",
+    "log returns": "Log returns",
+    "first differences": "First differences",
+}
+BANDS_HELP = (
+    f"Each metric is also computed on {SURROGATE_COUNT} shuffled and {SURROGATE_COUNT} IAAFT "
+    "copies of the same values (seed 0). **Shuffled** keeps the values and drops their order: "
+    "the null of independent draws. **IAAFT** keeps the values and about the same spectrum: "
+    "the null of linear noise with memory. The p-value is a two-sided rank test. A value above "
+    "or below every copy has p = 0.05 when all 39 copies give a value. Copies with no value "
+    "are left out, so then p is larger (0.10 with 19 copies). For the Lyapunov exponent, no "
+    "value counts as the lowest value, so all 39 copies count. p near 1 means the value sits "
+    "in the middle. Leaving the shuffled range only says "
+    "the series has memory. Leaving the IAAFT range says it is not plain linear noise. "
+    "Volatility clustering does that too (see the GARCH example), so it is not proof of chaos. "
+    "Even plain linear noise leaves at least one of the four IAAFT ranges in up to 7.5% of "
+    "windows (about 1 in 13). The Lyapunov value is shown only if no IAAFT copy gives a value too."
+)
+
+
+@st.cache_data(max_entries=32, show_spinner=False)
+def compare_with_surrogates(values: np.ndarray) -> tuple[dict, dict]:
+    """Shuffled and IAAFT bands for the four metrics (seeded, so cached safely)."""
+    return surrogate_bands(values, "shuffle"), surrogate_bands(values, "iaaft")
 
 
 @st.cache_data
@@ -148,9 +190,67 @@ def reference_metrics():
     return [window_metrics(values) for values in chaos_noise_reference()]
 
 
-market_tab, reference_tab = st.tabs(["Market simulation", "Chaos vs. noise"])
+def show_bands(container, values: np.ndarray, include_estimate: bool = True) -> None:
+    with st.spinner(f"Computing the metrics on {2 * SURROGATE_COUNT} surrogate series..."):
+        shuffled, iaaft = compare_with_surrogates(values)
+    container.table(band_table(shuffled, iaaft, include_estimate=include_estimate))
+
+
+def show_series(series, source: str) -> None:
+    """Charts, metrics and surrogate bands for one loaded series."""
+    n = len(series.values)
+    length = min(METRIC_WINDOW, n)
+    end = n
+    if n > length:
+        end = st.slider(
+            f"Analysis window: the {length} values ending at value number", min_value=length,
+            max_value=n, value=n, key=f"window_end_{source}",
+        )
+    window = series.values[end - length : end]
+    start_date, end_date = series.dates[end - length], series.dates[end - 1]
+    st.caption(
+        f"{n} values of {series.column!r} ({TRANSFORM_LABELS[series.transform].lower()}). "
+        f"The metrics use {length} of them, from {start_date:%Y-%m-%d} to {end_date:%Y-%m-%d}."
+    )
+    series_fig = go.Figure(go.Scatter(
+        x=series.dates, y=series.values, mode="lines", line=dict(color="#3b82f6", width=1.5),
+    ))
+    series_fig.add_vrect(x0=start_date, x1=end_date, fillcolor="#f59e0b", opacity=0.15, line_width=0)
+    series_fig.update_layout(
+        title="Series (shaded: analysis window)", height=280, margin=dict(l=40, r=20, t=40, b=30),
+    )
+    phase_fig = go.Figure(go.Scatter(
+        x=window[:-1], y=window[1:], mode="markers", marker=dict(size=4, color="#2563eb"),
+    ))
+    phase_fig.update_layout(
+        title="Phase space: each value against the next", xaxis_title="Value at t",
+        yaxis_title="Value at t+1", height=280, margin=dict(l=40, r=20, t=40, b=30),
+    )
+    left, right = st.columns([3, 2])
+    left.plotly_chart(series_fig, width="stretch", key="series_chart")
+    right.plotly_chart(phase_fig, width="stretch", key="series_phase")
+    st.markdown("**Metrics of the window, next to their surrogate ranges**")
+    show_bands(st, window)
+    st.caption(BANDS_HELP)
+
+
+market_tab, reference_tab, series_tab = st.tabs(
+    ["Market simulation", "Chaos vs. noise", "Your series"]
+)
 with market_tab:
     _live()
+    st.markdown("**Compare the metric window with surrogates**")
+    compare = st.toggle(
+        f"Compute surrogate ranges for the latest {METRIC_WINDOW} returns (takes a few seconds)",
+        key="market_bands", disabled=running,
+        help="Pause the simulation first, so the window stays still.",
+    )
+    if running:
+        st.caption("Pause the simulation to compare the window with surrogates.")
+    elif compare:
+        latest = np.array([tick.return_ for tick in buffer.ticks])[-METRIC_WINDOW:]
+        show_bands(st, latest)
+        st.caption(BANDS_HELP)
     with st.expander("How to read the metrics"):
         st.markdown("""
 | Metric | What this dashboard estimates |
@@ -197,3 +297,65 @@ with reference_tab:
             },
             index=pd.Index(METRIC_LABELS.values(), name="Metric"),
         ))
+        panel.markdown("**Ranges on surrogates of the same values**")
+        show_bands(panel, values, include_estimate=False)
+    st.caption(
+        BANDS_HELP + " Here the logistic map leaves both ranges for three metrics. Its Hurst "
+        "exponent stays inside: the map has no linear memory, so neither null differs there. "
+        "The noise stays inside every range."
+    )
+
+with series_tab:
+    st.subheader("Look at your own series")
+    st.markdown(
+        "Load a CSV file with a date column and a value column, or pick an example. "
+        "The file is read in memory and not stored. Nothing is downloaded from the internet. "
+        "This is a teaching tool, **not a chaos detector** and not a trading signal."
+    )
+    source = st.radio("Data", [*EXAMPLES, UPLOAD], key="source", horizontal=True)
+    data = None
+    if source == UPLOAD:
+        uploaded = st.file_uploader(
+            f"CSV file (up to {MAX_UPLOAD_MB} MB and {MAX_ROWS:,} rows) with a header row, "
+            "for example: date,close",
+            type=["csv", "txt"], key="upload",
+        )
+        if uploaded is None:
+            st.info("Choose a file to begin. The examples above show the expected layout.")
+        else:
+            data = uploaded.getvalue()
+    else:
+        data = (EXAMPLES_DIR / EXAMPLES[source]).read_bytes()
+
+    if data is not None:
+        series = None
+        try:
+            table = read_csv(data)
+        except SeriesError as error:
+            st.error(str(error))
+        else:
+            guessed_date, guessed_value = guess_columns(table)
+            columns = list(table.columns)
+            date_col, value_col, transform_col = st.columns(3)
+            date_column = date_col.selectbox(
+                "Date column", columns, index=columns.index(guessed_date),
+                key=f"date_column_{source}",
+            )
+            value_column = value_col.selectbox(
+                "Value column", columns, index=columns.index(guessed_value),
+                key=f"value_column_{source}",
+            )
+            transform = transform_col.radio(
+                "Transform", TRANSFORMS, index=TRANSFORMS.index(default_transform(value_column)),
+                format_func=TRANSFORM_LABELS.get, key=f"transform_{source}_{value_column}",
+                help="Prices usually need log returns. A series that already moves around a "
+                "steady level, like returns or the examples, can be used as it is.",
+            )
+            try:
+                series = prepare_series(table, date_column, value_column, transform)
+            except SeriesError as error:
+                st.error(str(error))
+        if series is not None:
+            for note in series.notes:
+                st.info(note)
+            show_series(series, source)

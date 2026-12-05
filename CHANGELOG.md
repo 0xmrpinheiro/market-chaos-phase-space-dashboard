@@ -41,10 +41,35 @@ released versions yet.
 
 ### Added
 
+- Surrogate ranges next to each metric. Each metric is also computed on 39
+  shuffled copies of the series (same values, random order) and 39 IAAFT
+  copies (same values, about the same spectrum), with a rank p-value for each.
+  They show on the "Chaos vs. noise" tab, on the new "Your series" tab, and on
+  the market tab when the simulation is paused. The Lyapunov value is shown
+  only if no IAAFT copy gives a value too; otherwise the cell says how many
+  copies gave one, for example "hidden: 1 of 39 linear-noise copies also gave
+  a value". The surrogates are seeded, so the same series always gives the
+  same ranges.
+- A "Your series" tab. Load a CSV file with a date column and a value column,
+  choose the transform (as is, log returns or first differences) and the
+  analysis window. Rows are sorted by date; exact repeats and empty values are
+  left out with a message; a date with two different values, an unreadable
+  date or number, a row with more fields than the header, and files over
+  5 MB or 50,000 rows are refused with a plain message. The whole date column
+  is read with one layout: year-month-day, month/day/year, day/month/year,
+  day.month.year or 31-Jan-24, each with an optional time. Dates that fit both
+  month/day/year and day/month/year are refused rather than guessed. A file
+  that is not UTF-8 is read as Windows-1252 text, with a note. Four example
+  files in `examples/` work without an upload.
+- The browser demo shows the Lyapunov exponent of the logistic map for the
+  chosen r, computed from the map's formula, with a note on what its sign means.
 - Known-answer tests for every estimator, with noise and fake-rhythm controls
   that must give no Lyapunov value.
 - The "Chaos vs. noise" tab shows the expected value next to each estimate.
 - The README lists the measured limits of the metrics.
+- `scripts/false_alarm_rates.py` prints the README's table of how often each
+  kind of series leaves the surrogate ranges, and compares mirrored with plain
+  IAAFT copies.
 - CI runs the tests on Python 3.11 to 3.15 on Linux, macOS and Windows, runs
   the README quick start on each system, audits the dependencies with
   pip-audit, and runs every week.
