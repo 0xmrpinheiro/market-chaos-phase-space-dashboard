@@ -251,8 +251,10 @@ container, with `--plain`; `--fast` uses 20 windows and takes about a minute):
 Limits of the surrogate ranges:
 
 - They inherit the limits of the metrics. On the sharp rhythms that fool the
-  Lyapunov estimate (see above), the IAAFT rule held back only 6 of 30 false
-  values; the other 24 (between 0.05 and 0.13) still show.
+  Lyapunov estimate (see above), the IAAFT rule holds back only some of the
+  false values. In the test
+  `test_lyapunov_gate_hides_false_values_when_a_linear_copy_has_one` it hid 2
+  of 6; the other 4 still show.
 - Plain IAAFT treats the series as a loop, so the jump from the last value to
   the first counts as signal. With plain copies, linear series with strong
   memory left the IAAFT range too often: with AR(1) 0.9, 11% of windows for
