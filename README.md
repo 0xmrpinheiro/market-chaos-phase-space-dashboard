@@ -15,7 +15,7 @@ CI runs the tests on each of these, and runs the quick start below on each syste
 
 ## Quick start
 
-You need Python and Git. Installing packages needs an internet connection;
+You need Python 3.11 to 3.15 and Git. Installing packages needs an internet connection;
 the simulation runs locally after that. You do not need to activate the
 virtual environment: the commands call its Python directly.
 
@@ -25,6 +25,8 @@ cd market-chaos-phase-space-dashboard
 ```
 
 **macOS / Linux**
+
+On Debian or Ubuntu with the system Python, first run `sudo apt install python3-venv`.
 
 ```bash
 python3 -m venv .venv
@@ -39,6 +41,8 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
+
+If `python` is not found, use `py -m venv .venv` in the first line.
 
 Open `http://localhost:8501`. Both tabs have charts immediately; there is no
 need to wait for the price buffer to fill. Press Ctrl+C in the terminal to stop

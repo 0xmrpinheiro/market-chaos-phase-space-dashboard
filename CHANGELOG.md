@@ -15,8 +15,10 @@ released versions yet.
 - Observation noise changes only the reported price, not the price itself or
   its volatility.
 - The simulated price stays finite and above zero.
-- Neighbouring seeds in the browser demo no longer give similar noise.
-- A blank symbol falls back to the default label.
+- Neighboring seeds in the browser demo no longer give similar noise.
+- A symbol of only spaces now falls back to the default label.
+- `streamlit run app.py` starts at once. Before, a first run in a terminal
+  stopped at a prompt for an email address.
 
 ### Changed
 
@@ -27,6 +29,10 @@ released versions yet.
 - Metrics give no value for series with a gap, and the Lyapunov estimate gives
   no value for fast rhythms.
 - The Lyapunov value is labelled "per step".
+- The market tab's phase-space plot shows consecutive returns, not prices.
+- The noise slider is now "Observation noise", from 0 to 0.01, with 0 as the
+  default. Before, it was "Noise level", from 0 to 0.1, with 0.02 as the default.
+- The default symbol label is SIM instead of SPX.
 
 ### Removed
 

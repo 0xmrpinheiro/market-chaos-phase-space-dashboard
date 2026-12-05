@@ -59,6 +59,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     env:
+      # Only stops Streamlit from opening a browser on the runner. The email
+      # prompt is turned off in .streamlit/config.toml, as for users.
       STREAMLIT_SERVER_HEADLESS: 'true'
     steps:
       - uses: actions/checkout@v6
