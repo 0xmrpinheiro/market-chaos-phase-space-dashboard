@@ -48,3 +48,9 @@ export function describeLyapunov(value) {
   if (value < -0.005) return { text, note: 'order: nearby points come together' };
   return { text, note: 'at the edge between order and chaos' };
 }
+
+/** The readout as one sentence, so it can be a single text node for screen readers. */
+export function lyapunovReadout(value) {
+  const { text, note } = describeLyapunov(value);
+  return `Lyapunov exponent: ${text} per step, ${note}.`;
+}

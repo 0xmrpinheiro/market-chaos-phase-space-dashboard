@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  describeLyapunov, logisticLyapunov, logisticMap, successivePairs, uniformNoise,
+  describeLyapunov, logisticLyapunov, logisticMap, lyapunovReadout, successivePairs, uniformNoise,
 } from '../docs/chaos.js';
 
 test('logistic points are successive values on the update curve', () => {
@@ -65,4 +65,18 @@ test('the Lyapunov readout explains its sign in words', () => {
   assert.equal(describeLyapunov(-Infinity).text, '−∞');
   // At r = 2 the fixed point is x = 0.5, where the slope is zero.
   assert.equal(logisticLyapunov(2), -Infinity);
+});
+
+test('the Lyapunov readout is one sentence of plain text that screen readers announce whole', () => {
+  assert.equal(lyapunovReadout(Math.LN2), 'Lyapunov exponent: 0.693 per step, chaos: nearby points separate.');
+  assert.equal(lyapunovReadout(-0.5), 'Lyapunov exponent: −0.500 per step, order: nearby points come together.');
+  const html = readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
+  // Text only inside the live region: nested elements were not announced reliably.
+  const readout = html.match(/<p ([^>]*id="lyapunov-readout"[^>]*)>([^<]*)<\/p>/);
+  assert.ok(readout, 'the readout paragraph holds text only');
+  assert.match(readout[1], /aria-live="polite"/);
+  assert.match(readout[1], /aria-atomic="true"/);
+  assert.equal(readout[2], lyapunovReadout(logisticLyapunov(4)));
+  const script = readFileSync(new URL('../docs/demo.js', import.meta.url), 'utf8');
+  assert.match(script, /byId\('lyapunov-readout'\)\.textContent = lyapunovReadout\(/);
 });

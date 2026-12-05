@@ -43,10 +43,9 @@
         <h2>Logistic map</h2>
         <p><var>x</var><sub>t+1</sub> = <var>r</var><var>x</var><sub>t</sub>(1 − <var>x</var><sub>t</sub>)</p>
         <svg id="logistic-plot" viewBox="0 0 460 315" role="img" aria-label="Logistic-map successive values"></svg>
-        <p class="lyapunov" aria-live="polite">Lyapunov exponent: <output id="lyapunov-value">0.693</output> per step,
-          <span id="lyapunov-note">chaos: nearby points separate</span>.</p>
-        <p class="hint">Exact for this map: computed from its formula over 10,000 steps, not from the
-          points above. The Python dashboard has to estimate it from data.</p>
+        <p class="lyapunov" id="lyapunov-readout" aria-live="polite" aria-atomic="true">Lyapunov exponent: 0.693 per step, chaos: nearby points separate.</p>
+        <p class="hint">Computed from the map's formula over 10,000 steps, not from the points
+          above. The Python dashboard has to estimate it from data.</p>
       </article>
       <article class="card noise">
         <h2>Uniform noise</h2>
