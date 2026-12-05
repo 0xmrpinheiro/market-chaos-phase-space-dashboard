@@ -7,12 +7,14 @@ import numpy as np
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from chaos_metrics import window_metrics
+from chaos_metrics import surrogate_bands, window_metrics
 from data_feed import FeedConfig, MarketFeed, chaos_noise_reference
+from series_io import load_series
 from utils import (
     INITIAL_SAMPLE_TICKS,
     METRIC_WINDOW,
     MarketBuffer,
+    band_table,
     format_metric,
     format_percent,
     format_price,
@@ -21,6 +23,7 @@ from utils import (
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "logistic_r4.json"
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 TIME = pd.Timestamp("2026-01-01")
 
 
@@ -135,7 +138,9 @@ class DashboardSmokeTests(TestCase):
         app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
 
         self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
-        self.assertEqual([tab.label for tab in app.tabs], ["Market simulation", "Chaos vs. noise"])
+        self.assertEqual(
+            [tab.label for tab in app.tabs], ["Market simulation", "Chaos vs. noise", "Your series"]
+        )
         self.assertGreaterEqual(len(app.session_state["market_buffer"]), INITIAL_SAMPLE_TICKS)
         self.assertGreaterEqual(len(app.get("plotly_chart")), 5)
         self.assertNotIn("regime_history", app.session_state)
@@ -204,7 +209,7 @@ class DashboardSmokeTests(TestCase):
 
     def test_reference_tables_show_estimates_next_to_expected_values(self):
         app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
-        logistic, noise = (table.value for table in app.table)
+        logistic, noise = (table.value for table in app.table[0:4:2])
 
         self.assertEqual(list(logistic.columns), ["Estimate", "Expected"])
         self.assertEqual(
@@ -248,3 +253,118 @@ class DashboardSmokeTests(TestCase):
         for _ in range(INITIAL_SAMPLE_TICKS):
             tick = feed.next_tick(last_timestamp)
         self.assertAlmostEqual(app.session_state["market_buffer"].ticks[-1].price, tick.price)
+
+def p_values(table, column):
+    return dict(zip(table.index, table[column]))
+
+
+class SurrogateViewTests(TestCase):
+    """The surrogate tables in each tab. The first run fills the cache (a few seconds)."""
+
+    def test_reference_signals_are_compared_with_both_kinds_of_surrogates(self):
+        app = AppTest.from_file(str(APP_PATH), default_timeout=60).run()
+        logistic, noise = (table.value for table in app.table[1:4:2])
+        expected_columns = ["Shuffled: range", "Shuffled: p", "IAAFT: range", "IAAFT: p"]
+        self.assertEqual(list(logistic.columns), expected_columns)
+        shuffled, iaaft = surrogate_bands(chaos_noise_reference()[0], "shuffle"), surrogate_bands(
+            chaos_noise_reference()[0], "iaaft"
+        )
+        self.assertTrue(logistic.equals(band_table(shuffled, iaaft, include_estimate=False)))
+        for name in ("Lyapunov exponent (per step)", "Correlation dimension", "Sample entropy"):
+            self.assertEqual(logistic.loc[name, "Shuffled: p"], "0.050")
+            self.assertEqual(logistic.loc[name, "IAAFT: p"], "0.050")
+        self.assertEqual(noise.loc["Lyapunov exponent (per step)", "IAAFT: range"], "no value in any of 39")
+        for column in ("Shuffled: p", "IAAFT: p"):
+            self.assertTrue(all(float(p) > 0.05 for p in noise[column]), noise)
+            self.assertGreater(float(logistic.loc["Hurst (DFA)", column]), 0.05)
+        self.assertEqual(noise.loc["Lyapunov exponent (per step)", "IAAFT: p"], "1.000")
+        self.assertTrue(any("not proof of chaos" in item.value for item in app.caption))
+
+    def test_market_window_is_compared_only_when_paused(self):
+        app = AppTest.from_file(str(APP_PATH), default_timeout=60).run()
+        self.assertTrue(app.toggle(key="market_bands").disabled)
+        tables = len(app.table)
+        app.toggle(key="running").set_value(False).run()
+        app.toggle(key="market_bands").set_value(True).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        self.assertEqual(len(app.table), tables + 1)
+        returns = np.array([t.return_ for t in app.session_state["market_buffer"].ticks])
+        window = returns[-METRIC_WINDOW:]
+        expected = band_table(surrogate_bands(window, "shuffle"), surrogate_bands(window, "iaaft"))
+        self.assertTrue(app.table[0].value.equals(expected))
+
+    def series_tab(self, source, **choices):
+        app = AppTest.from_file(str(APP_PATH), default_timeout=60).run()
+        app.radio(key="source").set_value(source).run()
+        for key, value in choices.items():
+            app.radio(key=key).set_value(value).run()
+        self.assertEqual(len(app.exception), 0, [item.message for item in app.exception])
+        return app
+
+    def test_logistic_example_shows_its_exponent(self):
+        app = self.series_tab("Example: logistic map (chaos)")
+        table = app.table[-1].value
+        window = load_series((EXAMPLES / "logistic_map.csv").read_bytes()).values[-METRIC_WINDOW:]
+        lyapunov = surrogate_bands(window, "iaaft")["lyapunov"]
+        self.assertEqual(table.loc["Lyapunov exponent (per step)", "Estimate"], f"{lyapunov.value:.3f}")
+        self.assertAlmostEqual(lyapunov.value, np.log(2), delta=0.05)
+        self.assertEqual(p_values(table, "IAAFT: p")["Sample entropy"], "0.050")
+        self.assertEqual(len(app.get("plotly_chart")), 7)  # 3 market, 2 reference, 2 here
+
+    def test_linear_example_leaves_only_the_shuffled_band(self):
+        app = self.series_tab("Example: AR(1) (linear noise with memory)")
+        table = app.table[-1].value
+        self.assertEqual(table.loc["Lyapunov exponent (per step)", "Estimate"], "–")
+        for name in ("Hurst (DFA)", "Correlation dimension", "Sample entropy"):
+            self.assertEqual(table.loc[name, "Shuffled: p"], "0.050")
+            self.assertGreater(float(table.loc[name, "IAAFT: p"]), 0.05)
+
+    def test_volatility_clustering_also_leaves_the_iaaft_band(self):
+        app = self.series_tab("Example: GARCH returns (volatility clustering)")
+        table = app.table[-1].value
+        self.assertEqual(table.loc["Lyapunov exponent (per step)", "Estimate"], "–")
+        for name in ("Correlation dimension", "Sample entropy"):
+            self.assertEqual(table.loc[name, "Shuffled: p"], "0.050")
+            self.assertEqual(table.loc[name, "IAAFT: p"], "0.050")
+        self.assertTrue(any("not proof of chaos" in item.value for item in app.caption))
+
+    def test_price_example_defaults_to_log_returns_and_reports_weekends(self):
+        app = self.series_tab("Example: simulated prices")
+        self.assertEqual(app.radio(key="transform_Example: simulated prices_close").value, "log returns")
+        self.assertTrue(any("Weekends" in item.value for item in app.info))
+        self.assertTrue(any("400 values of 'close' (log returns)" in c.value for c in app.caption))
+
+    def test_window_slider_moves_the_analysis_window(self):
+        app = self.series_tab("Example: logistic map (chaos)")
+        slider = app.slider(key="window_end_Example: logistic map (chaos)")
+        self.assertEqual((slider.min, slider.max, slider.value), (METRIC_WINDOW, 400, 400))
+        slider.set_value(300).run()
+        values = load_series((EXAMPLES / "logistic_map.csv").read_bytes()).values
+        estimate = format_metric(window_metrics(values[300 - METRIC_WINDOW : 300])["sampen"], 2)
+        self.assertEqual(app.table[-1].value.loc["Sample entropy", "Estimate"], estimate)
+
+    def test_transform_error_is_shown_in_plain_words(self):
+        app = self.series_tab(
+            "Example: AR(1) (linear noise with memory)",
+            **{"transform_Example: AR(1) (linear noise with memory)_value": "log returns"},
+        )
+        self.assertIn("Log returns need values above zero", app.error[0].value)
+
+    def test_upload_waits_for_a_file(self):
+        app = self.series_tab("Upload a CSV file")
+        self.assertIn("Choose a file to begin", app.info[0].value)
+        self.assertEqual(len(app.error), 0)
+
+    def test_uploaded_file_is_read_and_checked(self):
+        app = self.series_tab("Upload a CSV file")
+        if not hasattr(app, "file_uploader"):
+            self.skipTest("this Streamlit version cannot upload files in AppTest")
+        uploader = app.file_uploader(key="upload")
+        uploader.set_value(("bad.csv", b"date,close\n2024-01-01,abc\n", "text/csv")).run()
+        self.assertIn("Could not read 'abc'", app.error[0].value)
+        data = (EXAMPLES / "simulated_prices.csv").read_bytes().decode()
+        newest_first = "\n".join([data.splitlines()[0], *data.splitlines()[:0:-1]]).encode()
+        app.file_uploader(key="upload").set_value(("prices.csv", newest_first, "text/csv")).run()
+        self.assertEqual(len(app.error), 0, [e.value for e in app.error])
+        self.assertTrue(any("newest first" in item.value for item in app.info))
+        self.assertEqual(app.table[-1].value.shape, (4, 5))

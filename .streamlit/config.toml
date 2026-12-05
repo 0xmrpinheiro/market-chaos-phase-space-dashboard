@@ -4,3 +4,5 @@ gatherUsageStats = false
 [server]
 # Start at once instead of asking for an email address on the first run.
 showEmailPrompt = false
+# Largest CSV upload, in MB. Keep in step with MAX_UPLOAD_MB in series_io.py.
+maxUploadSize = 5
