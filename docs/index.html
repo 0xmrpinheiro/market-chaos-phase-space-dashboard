@@ -43,6 +43,10 @@
         <h2>Logistic map</h2>
         <p><var>x</var><sub>t+1</sub> = <var>r</var><var>x</var><sub>t</sub>(1 − <var>x</var><sub>t</sub>)</p>
         <svg id="logistic-plot" viewBox="0 0 460 315" role="img" aria-label="Logistic-map successive values"></svg>
+        <p class="lyapunov" aria-live="polite">Lyapunov exponent: <output id="lyapunov-value">0.693</output> per step,
+          <span id="lyapunov-note">chaos: nearby points separate</span>.</p>
+        <p class="hint">Exact for this map: computed from its formula over 10,000 steps, not from the
+          points above. The Python dashboard has to estimate it from data.</p>
       </article>
       <article class="card noise">
         <h2>Uniform noise</h2>
@@ -56,8 +60,14 @@
         <var>r</var> = 4.00 it behaves chaotically, but the same update rule still ties each point
         to the next. Both plots use the same 0–1 scale. This is a synthetic example, not a test
         for chaos in financial markets.</p>
+      <p>The Lyapunov exponent says how fast two nearby starting points move apart, per step. It
+        is negative on a cycle (−0.916 at <var>r</var> = 3.20) and reaches ln 2 = 0.693 at
+        <var>r</var> = 4. Move <var>r</var> slowly above 3.57 and watch it switch sign: chaos
+        alternates with short windows of order, such as the 3-cycle near <var>r</var> = 3.83.</p>
       <p>This browser demo illustrates the comparison tab. The separate Python dashboard also
-        includes a simulated market feed, volatility controls, and experimental rolling metrics.</p>
+        includes a simulated market feed, a tab for your own CSV series, and four metrics
+        estimated from data, each compared with shuffled and IAAFT surrogate series. It is a
+        teaching tool, not a chaos detector.</p>
       <figure>
         <a href="dashboard.png"><img src="dashboard.png" width="1440" height="1000" loading="lazy" alt="Full Streamlit app with the logistic map on the left and uniform noise on the right, each above a table of estimated and expected metrics."></a>
         <figcaption>Screenshot from the full Streamlit dashboard.</figcaption>

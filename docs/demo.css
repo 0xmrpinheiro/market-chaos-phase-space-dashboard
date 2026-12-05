@@ -23,6 +23,9 @@ button:hover { background: #dce9f6; }
 .plots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .card { background: #fff; border-radius: 14px; padding: 14px; min-width: 0; }
 .card h2, .card p { margin: 0 0 0 12px; }
+.card .lyapunov { margin-top: 6px; font-weight: 650; }
+.lyapunov output { float: none; }
+.card .hint { color: #394d60; font-size: .9rem; }
 svg { display: block; width: 100%; height: auto; }
 svg text { font-size: 13px; fill: #243747; }
 .gridline { stroke: #dbe3ed; }

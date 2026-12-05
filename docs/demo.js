@@ -1,4 +1,6 @@
-import { logisticMap, successivePairs, uniformNoise } from './chaos.js';
+import {
+  describeLyapunov, logisticLyapunov, logisticMap, successivePairs, uniformNoise,
+} from './chaos.js';
 
 const byId = (id) => document.getElementById(id);
 const r = byId('parameter');
@@ -42,6 +44,9 @@ function render() {
   const parameter = Number(r.value);
   const count = Number(observations.value);
   byId('parameter-value').textContent = parameter.toFixed(2);
+  const lyapunov = describeLyapunov(logisticLyapunov(parameter));
+  byId('lyapunov-value').textContent = lyapunov.text;
+  byId('lyapunov-note').textContent = lyapunov.note;
   byId('observation-value').textContent = String(count);
   byId('seed').textContent = String(seed);
   plot(byId('logistic-plot'), successivePairs(logisticMap(count, parameter)),
