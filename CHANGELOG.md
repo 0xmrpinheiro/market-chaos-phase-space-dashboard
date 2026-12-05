@@ -41,6 +41,21 @@ released versions yet.
 
 ### Added
 
+- Surrogate ranges next to each metric. Each metric is also computed on 39
+  shuffled copies of the series (same values, random order) and 39 IAAFT
+  copies (same values, about the same spectrum), with a rank p-value for each.
+  They show on the "Chaos vs. noise" tab, on the new "Your series" tab, and on
+  the market tab when the simulation is paused. The Lyapunov value is shown
+  only if no IAAFT copy gives a value too. The surrogates are seeded, so the
+  same series always gives the same ranges.
+- A "Your series" tab. Load a CSV file with a date column and a value column,
+  choose the transform (as is, log returns or first differences) and the
+  analysis window. Rows are sorted by date; exact repeats and empty values are
+  left out with a message; a date with two different values, an unreadable
+  date or number, and files over 5 MB or 50,000 rows are refused with a plain
+  message. Three example files in `examples/` work without an upload.
+- The browser demo shows the Lyapunov exponent of the logistic map for the
+  chosen r, computed from the map's formula, with a note on what its sign means.
 - Known-answer tests for every estimator, with noise and fake-rhythm controls
   that must give no Lyapunov value.
 - The "Chaos vs. noise" tab shows the expected value next to each estimate.
