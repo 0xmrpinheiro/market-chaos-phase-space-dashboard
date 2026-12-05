@@ -179,8 +179,11 @@ surrogates, and shows the lowest and highest value it got. There are two kinds:
   interesting result.
 
 The p-value next to each range is a rank test. With 39 copies, a value above
-or below all of them gets p = 0.05; a value in the middle gets p near 1. The
-copies use a fixed seed, so the same series always gives the same table.
+or below all of them gets p = 0.05; a value in the middle gets p near 1. A copy
+on which a metric gives no value is left out, so with fewer copies the lowest p
+is larger (0.10 with 19 copies). For the Lyapunov exponent, no value counts as
+the lowest value instead, so all 39 copies count. The copies use a fixed seed,
+so the same series always gives the same table.
 
 How to read the four cases:
 
@@ -192,8 +195,9 @@ How to read the four cases:
 | inside | outside | Can happen by chance (see the rates below). |
 
 The Lyapunov cell has one more rule: its value is shown only if none of the 39
-IAAFT copies gives a value too. Otherwise it says "not distinguishable from
-linear noise".
+IAAFT copies gives a value too. Otherwise the cell says what happened, for
+example "hidden: 1 of 39 linear-noise copies also gave a value". The value is
+hidden even when its p-value is 0.05: one copy with a value is enough.
 
 A real example, from the AR(1) example file (linear noise with memory, last
 256 values):
@@ -219,17 +223,30 @@ correlation dimension and sample entropy outside both ranges. On
 dimension and sample entropy are outside both ranges too. That is why leaving
 the IAAFT range is not proof of chaos.
 
-How often each case happened in 256-point windows (one row per kind of
-series; "any" means at least one of the four metrics):
+How often each case happened, from `scripts/false_alarm_rates.py`: 200
+windows of 256 points for each kind of series, with the app's copies (39 of
+each kind, seed 0). "Any" means at least one of the four metrics. GARCH(1,1)
+returns have variance (1 − alpha − beta) + alpha × (last return)² + beta ×
+(last variance): calm and wild stretches, but no memory in the returns.
 
-| Series (windows) | Outside shuffled range | Outside IAAFT range |
+| Series | Outside shuffled range | Outside IAAFT range |
 | --- | --- | --- |
-| Logistic map, r = 4 (50) | Lyapunov, correlation dimension, sample entropy: all 50 | the same three: all 50; Hurst: 0 |
-| Normal noise (200) | any: 16% | any: 8.5% (each metric 0% to 5.5%) |
-| AR(1), coefficient 0.5 (200) | any: 72% | any: 8.5% (each metric 0% to 7%) |
-| AR(1), coefficient 0.9 (200) | any: 100% | any: 5.5% (each metric 0% to 3.5%) |
-| GARCH returns, as in the simulated market (200) | any: 17.5% | any: 13% |
-| GARCH returns, strong clustering (100) | not run | any: 49% (correlation dimension 36%, sample entropy 33%) |
+| Logistic map, r = 4 | Lyapunov, correlation dimension, sample entropy: 100%; Hurst: 3.5% | the same three: 100%; Hurst: 0.5% |
+| Logistic map, r = 4, plus noise of 30% of its SD | any: 100% | any: 100% (sample entropy 100%, correlation dimension 41.5%) |
+| Logistic map, r = 4, plus noise of 60% of its SD | any: 32.5% | any: 27% (sample entropy 24%, correlation dimension 9.5%) |
+| Normal noise | any: 14.5% | any: 7.5% (each metric 0% to 4.5%) |
+| AR(1), coefficient 0.5 | any: 71.5% | any: 7.5% (each metric 0% to 4.5%) |
+| AR(1), coefficient 0.9 | any: 100% | any: 3.5% (each metric 0% to 1.5%) |
+| GARCH, alpha 0.10, beta 0.85 (as in the simulated market) | any: 18% | any: 10% (correlation dimension 6.5%, sample entropy 5%) |
+| GARCH, alpha 0.15, beta 0.84 (as in the GARCH example file) | any: 40.5% | any: 36.5% (correlation dimension 27%, sample entropy 27.5%) |
+| GARCH, alpha 0.30, beta 0.69 (strong clustering) | any: 75.5% | any: 75% (correlation dimension 64.5%, sample entropy 58.5%) |
+
+To print this table yourself (about 14 minutes with 6 processes in a Linux
+container, with `--plain`; `--fast` uses 20 windows and takes about a minute):
+
+```bash
+.venv/bin/python scripts/false_alarm_rates.py --plain --workers 6
+```
 
 Limits of the surrogate ranges:
 
@@ -237,12 +254,24 @@ Limits of the surrogate ranges:
   Lyapunov estimate (see above), the IAAFT rule held back only 6 of 30 false
   values; the other 24 (between 0.05 and 0.13) still show.
 - Plain IAAFT treats the series as a loop, so the jump from the last value to
-  the first counts as signal. That made linear series with strong memory
-  leave the IAAFT range too often: with AR(1) 0.9, 11% to 11.5% of windows for
-  correlation dimension and sample entropy, against 5% expected. The app makes
-  its copies from the series followed by its mirror image, which has no jump;
-  that brought it down to 2.5% to 3.5%. The price: copies keep the shape of
-  the spectrum, not every detail of it.
+  the first counts as signal. With plain copies, linear series with strong
+  memory left the IAAFT range too often: with AR(1) 0.9, 11% of windows for
+  Hurst, 9.5% for correlation dimension and 9% for sample entropy, against 5%
+  expected. So the app makes its copies from the series followed by its
+  mirror image, which has no jump, and keeps a random stretch of the original
+  length.
+- This changes the null. Each copy still has exactly the same values, but the
+  mirrored copies spread wider than plain IAAFT copies. On AR(1) 0.5, a copy's
+  lag-1 autocorrelation differs from the series' by about 0.04 (standard
+  deviation), against 0.006 for plain copies. So the ranges are wider and the
+  test is conservative: on normal noise and AR(1) 0.5 and 0.9, each metric
+  left the mirrored range in at most 4.5% of windows (plain copies: up to
+  11%). Wider ranges can also hide a real effect. In these runs the loss was
+  small: on the noisy logistic map, correlation dimension left the range in
+  41.5% of windows with mirrored copies and 45% with plain ones (30% noise),
+  and 9.5% against 8% (60% noise). `--plain` prints both side by side.
+  `iaaft_surrogate(x, rng, mirror=False)` in `chaos_metrics.py` makes the
+  plain copies.
 - A window of 256 values is short. With four metrics and two ranges, some
   "outside" results are chance (see the table).
 
@@ -273,18 +302,29 @@ date,close
 - **Limits:** up to 5 MB and 50,000 rows, and at least 120 values after the
   transform. The metrics use a window of 256 values (the latest, unless you
   move the slider), because their cost grows with the square of the length.
+- **Dates:** year-month-day (2024-01-31) is best, with or without a time;
+  dates with a time zone are converted to UTC. The tab also reads
+  month/day/year, day/month/year, day.month.year and 31-Jan-24, each with an
+  optional time such as `0:00` or `14:30`, and says which one it used. The
+  whole column must use one layout. If both month/day/year and day/month/year
+  fit every row (no day is above 12, as in monthly data), the file is refused:
+  save the dates as year-month-day.
 - Separators can be commas, semicolons, tabs or bars. Numbers need a dot as
-  the decimal mark and no thousands separators. Dates with a time zone are
-  converted to UTC.
+  the decimal mark and no thousands separators. A row with more fields than
+  the header (for example an unquoted 1,234.5 or a separator at the end of
+  the line) is an error that names the row.
+- Files should be UTF-8. A file that is not is read as Windows-1252 (Western
+  European) text, and the tab says so.
 
 Every problem stops with a message that names the row and the value, for
 example `Could not read 'abc' in column 'close' (row 6 after the header) as a
 number.` The file is read in memory and not stored. The app never downloads
 prices: export them from your own source.
 
-Three example files in [`examples/`](examples/) work without an upload and
+Four example files in [`examples/`](examples/) work without an upload and
 show the layout: the logistic map, an AR(1) series (linear noise with
-memory), and simulated prices on business days.
+memory), GARCH returns (volatility clustering) and simulated prices on
+business days.
 
 ## Development
 
@@ -314,6 +354,7 @@ Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - [`chaos_metrics.py`](chaos_metrics.py) — metric estimators and surrogate ranges
 - [`series_io.py`](series_io.py) — CSV reading and cleaning for "Your series"
 - [`examples/`](examples/) — example CSV files
+- [`scripts/false_alarm_rates.py`](scripts/false_alarm_rates.py) — the surrogate false-alarm table
 - [`docs/`](docs/) — the browser demo
 - [`tests/`](tests/) — known-answer, surrogate, CSV, replay, and app tests
 

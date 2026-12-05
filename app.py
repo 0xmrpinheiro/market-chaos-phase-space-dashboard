@@ -174,8 +174,8 @@ BANDS_HELP = (
     "in the middle. Leaving the shuffled range only says "
     "the series has memory. Leaving the IAAFT range says it is not plain linear noise. "
     "Volatility clustering does that too (see the GARCH example), so it is not proof of chaos. "
-    "Even plain linear noise leaves at least one of the four IAAFT ranges in up to 1 window "
-    "in 12. The Lyapunov value is shown only if no IAAFT copy gives a value too."
+    "Even plain linear noise leaves at least one of the four IAAFT ranges in up to 7.5% of "
+    "windows (about 1 in 13). The Lyapunov value is shown only if no IAAFT copy gives a value too."
 )
 
 

@@ -185,8 +185,9 @@ class KnownAnswerTests(TestCase):
             for kind in outside:
                 for index, band in enumerate(two_bands(series, kind, seed)):
                     outside[kind][index] += band.outside
-        # Correlation dimension, sample entropy: out of 8 windows. Over 200
-        # windows the rates were 96% and 99.5% for shuffles, 2.5% and 3.5% for IAAFT.
+        # Correlation dimension, sample entropy: out of 8 windows. Over 200 other
+        # windows the rates were 99% and 99.5% for shuffles, 1.5% and 1% for IAAFT
+        # (scripts/false_alarm_rates.py).
         self.assertGreaterEqual(min(outside["shuffle"]), 7, outside)
         self.assertLessEqual(max(outside["iaaft"]), 1, outside)
 

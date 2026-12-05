@@ -384,9 +384,12 @@ def iaaft_surrogate(
     ``mirror`` (the default) the surrogate is made from the series followed by
     its mirror image, which has no such jump, and a random stretch of the
     original length is kept. On 200 AR(1) series with coefficient 0.9 and 256
-    points, this brought the share of false "outside" results from 11.5% to
-    2.5% for correlation dimension and from 11% to 3.5% for sample entropy.
-    The copies then match the shape of the spectrum, not every wiggle of it.
+    points, this brought the share of false "outside" results from 9.5% to
+    1.5% for correlation dimension and from 9% to 1% for sample entropy
+    (scripts/false_alarm_rates.py --plain). The values stay exactly the same,
+    but the copies spread wider than plain IAAFT copies (lag-1
+    autocorrelation about 0.04 against 0.006 on AR(1) 0.5), so the test is
+    conservative. ``mirror=False`` gives plain IAAFT.
     """
     x = np.asarray(series, dtype=np.float64).ravel()
     if not mirror:
