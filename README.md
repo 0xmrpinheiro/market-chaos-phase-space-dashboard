@@ -289,7 +289,7 @@ memory), and simulated prices on business days.
 ## Development
 
 Run the Python tests from the repository root. They need only the packages
-from the quick start. The 108 tests take about 50 seconds in a Linux container;
+from the quick start. The 108 tests take 40 to 50 seconds in a Linux container;
 most of that is the surrogate checks, which compute each metric on 39 copies.
 
 ```bash
