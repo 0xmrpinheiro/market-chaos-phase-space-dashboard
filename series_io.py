@@ -24,6 +24,18 @@ TRANSFORMS = ("as is", "log returns", "first differences")
 DATE_NAMES = ("date", "datetime", "timestamp", "time", "day")
 PRICE_NAMES = ("close", "adj close", "adj_close", "price")
 SEPARATORS = (",", ";", "\t", "|")
+SEPARATOR_NAMES = {",": "commas", ";": "semicolons", "\t": "tabs", "|": "bars"}
+
+# Date layouts other than ISO (2024-01-31), each with an optional time of day.
+# The whole column must fit ONE of them: never a mix, never a guess per row.
+DATE_LAYOUTS = {
+    "%m/%d/%Y": "month/day/year",
+    "%d/%m/%Y": "day/month/year",
+    "%d.%m.%Y": "day.month.year",
+    "%d-%b-%y": "day-month name-year (two digits)",
+    "%d-%b-%Y": "day-month name-year",
+}
+TIMES_OF_DAY = ("", " %H:%M", " %H:%M:%S")
 
 
 class SeriesError(ValueError):
@@ -47,10 +59,22 @@ def read_csv(data: bytes) -> pd.DataFrame:
         raise SeriesError(
             f"The file is {len(data) / 1024 / 1024:.1f} MB. The limit is {MAX_UPLOAD_MB} MB."
         )
+    notes: list[str] = []
+    not_text = "The file is not UTF-8 text. Save it as CSV (UTF-8) and try again."
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise SeriesError("The file is not UTF-8 text. Save it as CSV (UTF-8) and try again.")
+        # Excel on Windows often saves "CSV" in this older Western European encoding.
+        try:
+            text = data.decode("cp1252")
+        except UnicodeDecodeError:
+            raise SeriesError(not_text)
+        if "\x00" in text:  # UTF-16 and other non-text files
+            raise SeriesError(not_text)
+        notes.append(
+            "The file is not UTF-8 text, so it was read as Windows-1252 (Western European) "
+            "text. Check that names with accents look right."
+        )
     if not text.strip():
         raise SeriesError("The file is empty.")
     # The separator is the comma, semicolon, tab or bar used most in the header.
@@ -61,6 +85,7 @@ def read_csv(data: bytes) -> pd.DataFrame:
             "Found only one column. The file needs a date column and a value column, "
             "with a header row, for example: date,close"
         )
+    _check_field_counts(text, sep)
     try:
         table = pd.read_csv(
             io.StringIO(text), sep=sep, dtype=str, nrows=MAX_ROWS + 1,
@@ -78,7 +103,40 @@ def read_csv(data: bytes) -> pd.DataFrame:
     table.columns = [str(name).strip() for name in table.columns]
     if len(set(table.columns)) < len(table.columns):
         raise SeriesError("Two columns have the same name. Give each column its own name.")
+    table.attrs["notes"] = notes  # prepare_series passes them on
     return table
+
+
+def _check_field_counts(text: str, sep: str) -> None:
+    """Refuse rows with more fields than the header, naming the row.
+
+    Without this, pandas quietly turns the extra field into a row label and the
+    error blames the date column instead.
+    """
+    rows = csv.reader(io.StringIO(text), delimiter=sep, skipinitialspace=True)
+    header = None
+    index = 0
+    try:
+        for row in rows:
+            if not any(cell.strip() for cell in row):
+                continue  # blank line, skipped by the reader as well
+            if header is None:
+                header = len(row)
+                continue
+            if len(row) > header:
+                raise SeriesError(
+                    f"{_row(index).capitalize()} has {len(row)} fields separated by "
+                    f"{SEPARATOR_NAMES[sep]}, but the header has {header}. A value may contain "
+                    "the separator"
+                    + (" (such as the thousands separator in 1,234.5)" if sep == "," else "")
+                    + ", or the line may end with an extra separator. Remove it, or put that "
+                    "value in quotes."
+                )
+            index += 1
+            if index > MAX_ROWS:
+                return
+    except csv.Error as error:
+        raise SeriesError(f"Could not read the file as CSV: {error}")
 
 
 def guess_columns(table: pd.DataFrame) -> tuple[str, str]:
@@ -124,7 +182,7 @@ def prepare_series(
     for column in (date_column, value_column):
         if column not in table.columns:
             raise SeriesError(f"There is no column named {column!r}.")
-    notes: list[str] = []
+    notes: list[str] = list(table.attrs.get("notes", []))
 
     raw_dates = table[date_column].fillna("").astype(str).str.strip()
     raw_values = table[value_column].fillna("").astype(str).str.strip()
@@ -132,16 +190,9 @@ def prepare_series(
     blank_dates = np.flatnonzero(raw_dates.eq("").to_numpy())
     if len(blank_dates):
         raise SeriesError(f"The date is missing in {_row(blank_dates[0])}. Every row needs one.")
-    dates = pd.to_datetime(raw_dates, errors="coerce", format="ISO8601", utc=True)
-    if dates.isna().any():  # slower, but reads formats such as 01/31/2024 too
-        dates = pd.to_datetime(raw_dates, errors="coerce", format="mixed", utc=True)
-    bad_dates = np.flatnonzero(dates.isna().to_numpy())
-    if len(bad_dates):
-        first = bad_dates[0]
-        raise SeriesError(
-            f"Could not read {raw_dates.iloc[first]!r} in column {date_column!r} "
-            f"({_row(first)}) as a date. Use a format like 2024-01-31."
-        )
+    dates, layout = _parse_dates(raw_dates, date_column)
+    if layout is not None:
+        notes.append(f"Read the dates in column {date_column!r} as {layout}.")
     dates = dates.dt.tz_localize(None)
 
     values = pd.to_numeric(raw_values, errors="coerce")
@@ -193,7 +244,8 @@ def prepare_series(
             where = frame["date"].loc[longer.idxmax()]
             notes.append(
                 f"The dates are not evenly spaced. The usual step is {_duration(usual)}, but "
-                f"{len(longer)} of {len(steps)} steps are clearly longer (the longest is "
+                f"{len(longer)} of {len(steps)} steps {'is' if len(longer) == 1 else 'are'} "
+                f"clearly longer (the longest is "
                 f"{_duration(longer.max())}, ending {_when(where)}). The metrics treat "
                 "the rows as evenly spaced. Weekends and holidays in daily market data are normal."
             )
@@ -220,6 +272,44 @@ def prepare_series(
     if np.ptp(x) == 0:
         raise SeriesError("Every value is the same, so there is nothing to measure.")
     return Series(out_dates, x, transform, value_column, notes)
+
+
+def _parse_dates(raw: pd.Series, column: str) -> tuple[pd.Series, Optional[str]]:
+    """Parse the whole column with one layout; return the dates and the layout's name.
+
+    ISO dates (2024-01-31, with or without a time and a time zone) come first and
+    give no name. Otherwise every layout in DATE_LAYOUTS is tried on every row.
+    If two layouts fit every row but disagree (01/02/2024: January 2 or 1
+    February?), the file is refused rather than guessed.
+    """
+    iso = pd.to_datetime(raw, errors="coerce", format="ISO8601", utc=True)
+    if iso.notna().all():
+        return iso, None
+    tried = [iso]
+    fits = []
+    for layout, name in DATE_LAYOUTS.items():
+        for time_of_day in TIMES_OF_DAY:
+            dates = pd.to_datetime(raw, errors="coerce", format=layout + time_of_day, utc=True)
+            tried.append(dates)
+            if dates.notna().all():
+                fits.append((dates, name))
+    if fits:
+        first, name = fits[0]
+        for other, other_name in fits[1:]:
+            if not other.equals(first):
+                raise SeriesError(
+                    f"The dates in column {column!r} can be read as {name} and as {other_name}, "
+                    "because no day is above 12. Save the dates as year-month-day, such as "
+                    "2024-01-31, and load the file again."
+                )
+        return first, name
+    # Nothing fits every row: blame the first row that the best layout cannot read.
+    best = max(tried, key=lambda dates: int(dates.notna().sum()))
+    first = int(np.flatnonzero(best.isna().to_numpy())[0])
+    raise SeriesError(
+        f"Could not read {raw.iloc[first]!r} in column {column!r} ({_row(first)}) as a date. "
+        "Use one format for every date, best year-month-day such as 2024-01-31."
+    )
 
 
 def load_series(

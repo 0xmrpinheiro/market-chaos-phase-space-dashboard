@@ -104,6 +104,8 @@ class ReadingTests(TestCase):
         self.assertEqual(len(series.notes), 1)
         self.assertIn("The usual step is 1 day, but 39 of 199 steps are clearly longer", series.notes[0])
         self.assertIn("the longest is 3 days, ending 2024-01-08", series.notes[0])
+        one_gap = load_series(csv(price_rows()[:50] + price_rows()[51:])).notes
+        self.assertIn("The usual step is 1 day, but 1 of 198 steps is clearly longer", one_gap[0])
         hourly = pd.date_range("2024-01-01", periods=200, freq="h")
         self.assertEqual(load_series(csv(price_rows(hourly, fmt="%Y-%m-%d %H:%M"))).notes, [])
 
@@ -114,11 +116,46 @@ class ReadingTests(TestCase):
         self.assertEqual(series.dates[0], pd.Timestamp("2023-12-31 23:00"))  # in UTC
 
     def test_other_date_formats_are_read(self):
-        rows = [f"{d:%m/%d/%Y},{p}" for d, p in zip(DAYS, PRICES)]
-        self.assertTrue((load_series(csv(rows)).dates == DAYS[1:]).all())
+        layouts = {
+            "month/day/year": "%m/%d/%Y",
+            "day/month/year": "%d/%m/%Y",
+            "day.month.year": "%d.%m.%Y",
+            "day-month name-year (two digits)": "%d-%b-%y",
+        }
+        returns = np.diff(np.log(np.round(PRICES, 6)))
+        for name, layout in layouts.items():
+            for time_of_day in ("", " 0:00", " 00:00:00"):  # Excel writes "1/31/2024 0:00"
+                series = load_series(csv(price_rows(sep=";", fmt=layout + time_of_day), sep=";"))
+                self.assertTrue((series.dates == DAYS[1:]).all(), (name, time_of_day))
+                np.testing.assert_allclose(series.values, returns)
+                self.assertEqual(series.notes, [f"Read the dates in column 'date' as {name}."])
+
+    def test_day_first_dates_keep_their_order(self):
+        # Read row by row, 05/01/2024 became May 1 and the rows were re-sorted.
+        for layout in ("%d/%m/%Y", "%d.%m.%Y"):
+            series = load_series(csv(price_rows(fmt=layout)))
+            self.assertTrue((series.dates == DAYS[1:]).all(), layout)
+            np.testing.assert_allclose(series.values, np.diff(np.log(np.round(PRICES, 6))))
+            self.assertEqual(len(series.notes), 1, series.notes)  # no "Sorted the rows"
 
     def test_a_byte_order_mark_is_ignored(self):
-        self.assertEqual(len(load_series(b"\xef\xbb\xbf" + csv(price_rows())).values), 199)
+        bom = b"\xef\xbb\xbf"
+        self.assertEqual(list(read_csv(bom + csv(price_rows())).columns), ["date", "close"])
+        quoted = bom + csv(price_rows(), header='"date","close"')
+        self.assertEqual(list(read_csv(quoted).columns), ["date", "close"])
+        self.assertEqual(len(load_series(quoted).values), 199)
+        # pandas drops a mark right before the header, but not one before a blank line.
+        self.assertEqual(list(read_csv(bom + b"\r\n" + csv(price_rows())).columns), ["date", "close"])
+        with self.assertRaisesRegex(SeriesError, "The file is empty."):
+            read_csv(bom + b"\n")
+
+    def test_windows_1252_files_are_read_with_a_note(self):
+        header = "Data;Preço €"  # cedilla and euro sign, as Excel saves them
+        data = csv(price_rows(sep=";", fmt="%d.%m.%Y"), header, sep=";").decode().encode("cp1252")
+        series = load_series(data, transform="log returns")
+        self.assertEqual(series.column, "Preço €")
+        self.assertTrue((series.dates == DAYS[1:]).all())
+        self.assertIn("so it was read as Windows-1252", series.notes[0])
 
 
 class ErrorTests(TestCase):
@@ -139,7 +176,8 @@ class ErrorTests(TestCase):
         self.assertFails(csv(rows), "more than 50,000 rows")
 
     def test_not_utf8(self):
-        self.assertFails("date,close\n2024-01-01,caf\xe9".encode("latin-1"), "not UTF-8")
+        self.assertFails(csv(price_rows()).decode().encode("utf-16"), "not UTF-8")
+        self.assertFails(b"date,close\n2024-01-01,1\x81", "not UTF-8")  # not Windows-1252 either
 
     def test_one_column(self):
         self.assertFails(b"close\n1\n2\n3", "Found only one column")
@@ -153,6 +191,41 @@ class ErrorTests(TestCase):
         rows = price_rows()
         rows[5] = "2024-13-45,101.5"
         self.assertFails(csv(rows), "Could not read '2024-13-45' in column 'date' (row 6 after")
+
+    def test_ambiguous_dates_are_refused(self):
+        # Monthly data: every day is 1, so 02/01/2000 is February 1 or January 2.
+        months = pd.date_range("2000-01-01", periods=200, freq="MS")
+        for layout in ("%m/%d/%Y", "%d/%m/%Y"):
+            self.assertFails(
+                csv(price_rows(months, fmt=layout)),
+                "can be read as month/day/year and as day/month/year, because no day is above 12",
+            )
+        self.assertEqual(len(load_series(csv(price_rows(months))).values), 199)  # ISO is fine
+
+    def test_mixed_date_formats_are_refused(self):
+        rows = price_rows()
+        rows[5] = f"01/06/2024,{PRICES[5]}"
+        self.assertFails(csv(rows), "Could not read '01/06/2024' in column 'date' (row 6 after")
+        rows = price_rows(fmt="%d/%m/%Y")
+        rows[20] = f"2024-01-21,{PRICES[20]}"
+        self.assertFails(csv(rows), "Could not read '2024-01-21' in column 'date' (row 21 after")
+
+    def test_rows_with_more_fields_than_the_header(self):
+        trailing = [row + "," for row in price_rows()]
+        self.assertFails(
+            csv(trailing),
+            "Row 1 after the header has 3 fields separated by commas, but the header has 2.",
+        )
+        rows = price_rows()
+        rows[3] = "2024-01-04,1,234.5"
+        self.assertFails(csv(rows), "Row 4 after the header has 3 fields")
+        self.assertFails(csv(rows), "thousands separator in 1,234.5")
+        rows = price_rows(sep=";")
+        rows[7] = "2024-01-08;101.5;"
+        self.assertFails(csv(rows, sep=";"), "Row 8 after the header has 3 fields separated by semicolons")
+        quoted = price_rows()
+        quoted[3] = '2024-01-04,"1,234.5"'  # in quotes the comma belongs to the value
+        self.assertFails(csv(quoted), "Could not read '1,234.5' in column 'close' (row 4 after")
 
     def test_unreadable_number(self):
         for bad in ("abc", "1,234.5", "12,5"):
@@ -174,6 +247,8 @@ class ErrorTests(TestCase):
         rows[9] = "2024-01-10,-3"
         self.assertFails(csv(rows), "Log returns need values above zero, but 'close' has -3 on 2024-01-10")
         self.assertEqual(len(load_series(csv(rows), transform="first differences").values), 199)
+        rows[9] = "2024-01-10,0"
+        self.assertFails(csv(rows), "Log returns need values above zero, but 'close' has 0 on 2024-01-10")
 
     def test_too_few_values(self):
         rows = price_rows()[:MIN_VALUES]
