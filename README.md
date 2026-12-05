@@ -1,19 +1,23 @@
 # Market Chaos & Phase-Space Dashboard
 
+**[Try Chaos vs. Noise in your browser](https://0xmrpinheiro.github.io/market-chaos-phase-space-dashboard/)**
+— the lightweight demo needs no installation. The full Streamlit dashboard runs locally below.
+
 An interactive Python and Streamlit dashboard for exploring phase space,
 volatility, and chaos metrics on **simulated market data**. Watch a seeded price
 simulation, then compare the phase-space plot of a chaotic logistic map with
 independent noise. No account, API key, or market data connection is needed.
 
-**[Try Chaos vs. Noise in your browser](https://0xmrpinheiro.github.io/market-chaos-phase-space-dashboard/)**
-— the lightweight demo needs no installation. The full Streamlit dashboard runs locally below.
-
 ![Streamlit dashboard showing the logistic map's curved phase-space plot next to the scattered plot for independent noise, each above a table of estimated and expected metrics](docs/dashboard.png)
+
+**Supported:** Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, macOS and Windows.
+CI runs the tests on each of these, and runs the quick start below on each system.
 
 ## Quick start
 
-Use Python 3.11 or newer. Installing packages requires an internet connection;
-the simulation runs locally after that.
+You need Python 3.11 to 3.15 and Git. Installing packages needs an internet connection;
+the simulation runs locally after that. You do not need to activate the
+virtual environment: the commands call its Python directly.
 
 ```bash
 git clone https://github.com/0xmrpinheiro/market-chaos-phase-space-dashboard.git
@@ -21,6 +25,8 @@ cd market-chaos-phase-space-dashboard
 ```
 
 **macOS / Linux**
+
+On Debian or Ubuntu with the system Python, first run `sudo apt install python3-venv`.
 
 ```bash
 python3 -m venv .venv
@@ -36,8 +42,50 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
+If `python` is not found, use `py -m venv .venv` in the first line.
+
 Open `http://localhost:8501`. Both tabs have charts immediately; there is no
-need to wait for the price buffer to fill.
+need to wait for the price buffer to fill. Press Ctrl+C in the terminal to stop
+the app.
+
+### Check the install (optional)
+
+This prints the four metrics for the two reference signals of the
+"Chaos vs. noise" tab, without starting the app.
+
+macOS / Linux:
+
+```bash
+.venv/bin/python -c "from data_feed import chaos_noise_reference as ref; from chaos_metrics import window_metrics as wm; [print(name, {k: v if v is None else round(v, 2) for k, v in wm(s).items()}) for name, s in zip(['logistic', 'noise'], ref())]"
+```
+
+Windows PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from data_feed import chaos_noise_reference as ref; from chaos_metrics import window_metrics as wm; [print(name, {k: v if v is None else round(v, 2) for k, v in wm(s).items()}) for name, s in zip(['logistic', 'noise'], ref())]"
+```
+
+Output:
+
+```text
+logistic {'lyapunov': 0.69, 'hurst': 0.45, 'corr_dim': 0.95, 'sampen': 0.64}
+noise {'lyapunov': None, 'hurst': 0.48, 'corr_dim': 2.87, 'sampen': 2.28}
+```
+
+These match the expected values. The Lyapunov exponent is near 0.69 (ln 2)
+for the logistic map; noise gets no value (`None`). The correlation dimension
+is near 1 for the map and just under 3 for noise. Sample entropy is near 0.64
+and 2.2. The Hurst value is about 0.5 for both.
+
+## What this is and is not
+
+- It **is** a teaching tool. It shows how chaos and noise look different in a
+  phase-space plot and in four standard metrics, on simulated data.
+- It is **not** a chaos detector. The metrics have known limits (see
+  [How far to trust them](#how-far-to-trust-them)), and they cannot tell
+  whether a real market is chaotic.
+- It is **not** a trading signal and does not predict prices. It never
+  connects to a market. The symbol box is only a label.
 
 ## Try it
 
@@ -100,11 +148,25 @@ The Lyapunov estimate has limits:
 
 ## Development
 
-From the repository root, with the virtual environment activated:
+Run the Python tests from the repository root. They need only the packages
+from the quick start.
 
 ```bash
-python -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 ```
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Bare `pytest` also works if you install pytest; `pyproject.toml` holds its
+settings. The browser demo has its own tests, which need Node.js:
+
+```bash
+node --test tests/browser_demo.test.mjs
+```
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 - [`app.py`](app.py) — Streamlit views and replay controls
 - [`data_feed.py`](data_feed.py) — seeded market simulator and reference signals
