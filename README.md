@@ -329,8 +329,9 @@ business days.
 ## Development
 
 Run the Python tests from the repository root. They need only the packages
-from the quick start. The 108 tests take 40 to 50 seconds in a Linux container;
-most of that is the surrogate checks, which compute each metric on 39 copies.
+from the quick start. The 113 tests took 38 seconds on Python 3.11 and 43
+seconds on Python 3.15 in a Linux container, and longer on a busy machine.
+Most of that is the surrogate checks, which compute each metric on 39 copies.
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
