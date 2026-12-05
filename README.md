@@ -15,6 +15,10 @@ detector. No account, API key, or market data connection is needed.
 **Supported:** Python 3.11, 3.12, 3.13, 3.14 and 3.15 on Linux, macOS and Windows.
 CI runs the tests on each of these, and runs the quick start below on each system.
 
+**Status: complete.** This teaching tool is finished. It still gets bug fixes and
+dependency updates, but no new features are planned. If something is broken,
+[open an issue](https://github.com/0xmrpinheiro/market-chaos-phase-space-dashboard/issues/new).
+
 ## Quick start
 
 You need Python 3.11 to 3.15 and Git. Installing packages needs an internet connection;
